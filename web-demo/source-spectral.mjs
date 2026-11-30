@@ -1,4 +1,5 @@
 import {loopSourcePosition} from "./source-timeline.mjs";
+import {fftInPlace as fft,spectralHannWindow} from "./spectral-transform.mjs";
 /** #36 spectral-first experimental continuous source-time renderer.
  * STFT phase-coherent overlap-add, NOT granular repetition. The original
  * source sample-frame clock remains in source-timeline.mjs; this module only
@@ -25,8 +26,7 @@ export function createSpectralTimePitch({
     mapAnalysisCenter!==null&&typeof mapAnalysisCenter!=="function")
     throw RangeError("invalid spectral source/time configuration");
   const N=fftFrames,H=hopFrames,half=N/2,srcRatio=sourceSampleRate/outputSampleRate;
-  const win=new Float64Array(N);
-  for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(TAU*(i+.5)/N);
+  const win=spectralHannWindow(N);
   const analysis=Array.from({length:channelCount},()=>({
     re:new Float64Array(N),im:new Float64Array(N)
   }));
@@ -49,33 +49,6 @@ export function createSpectralTimePitch({
   const FADE=128;
   let fadeLeft=0,outputFrames=0,nextStart=-N+H,initialized=false;
   let pitch=0,ratio=1,revision=0;
-  // In-place FFT. No per-frame objects/arrays and no allocations on the
-  // realtime callback, even when source time is held at 0x.
-  function fft(re,im,inverse=false){
-    for(let i=1,j=0;i<N;i++){
-      let bit=N>>1;
-      for(;j&bit;bit>>=1)j^=bit;
-      j^=bit;
-      if(i<j){let t=re[i];re[i]=re[j];re[j]=t;
-        t=im[i];im[i]=im[j];im[j]=t;}
-    }
-    for(let size=2;size<=N;size*=2){
-      const ar=Math.cos(TAU/size),ai=(inverse?1:-1)*Math.sin(TAU/size);
-      for(let start=0;start<N;start+=size){
-        let wr=1,wi=0;
-        for(let j=0;j<size/2;j++){
-          const a=start+j,b=a+size/2;
-          const br=re[b]*wr-im[b]*wi,bi=re[b]*wi+im[b]*wr;
-          const ur=re[a],ui=im[a];
-          re[a]=ur+br;im[a]=ui+bi;
-          re[b]=ur-br;im[b]=ui-bi;
-          const nr=wr*ar-wi*ai;
-          wi=wr*ai+wi*ar;wr=nr;
-        }
-      }
-    }
-    if(inverse)for(let i=0;i<N;i++){re[i]/=N;im[i]/=N;}
-  }
   function beginTransition(){fadeFrom.set(last);fadeLeft=FADE;}
   function reset(){
     beginTransition();
