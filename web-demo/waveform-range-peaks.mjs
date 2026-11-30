@@ -80,3 +80,90 @@ export async function readOverviewPeak(source,bin,bins,options){
   const peaks=await readOverviewPeaks(source,bin,bin+1,bins,options);
   return peaks?.[0]??null;
 }
+
+// Canvas geometry is presentation-only; peak bins stay in source coordinates.
+export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(globalThis.devicePixelRatio||1,2),
+  cssHeight=120,minWidth=240,signalColor="#4ed2b2",emptyColor="#33595f"}={}){
+  const width=Math.max(minWidth,Math.round(canvas.getBoundingClientRect().width*ratio));
+  const height=Math.max(1,Math.round(cssHeight*ratio));
+  if(canvas.width!==width)canvas.width=width;
+  if(canvas.height!==height)canvas.height=height;
+  canvas.dataset.overviewGeneration=String(source?.overviewBuildToken??0);
+  canvas.dataset.overviewBins=String(source?.overviewBinCount??0);
+  canvas.dataset.overviewReads=String(source?.overviewReadCount??0);
+  canvas.dataset.overviewReadyBins=String(source?.overviewPeaks?.filter(Boolean).length??0);
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!summary?.length){
+    ctx.strokeStyle=emptyColor;ctx.lineWidth=ratio;ctx.beginPath();
+    ctx.moveTo(0,canvas.height/2);ctx.lineTo(canvas.width,canvas.height/2);
+    ctx.stroke();return;
+  }
+  ctx.strokeStyle=signalColor;ctx.lineWidth=ratio;ctx.beginPath();
+  for(let x=0;x<canvas.width;x++){
+    const from=Math.floor(x*summary.length/canvas.width);
+    const to=Math.max(from+1,Math.floor((x+1)*summary.length/canvas.width));
+    let lo=1,hi=-1;
+    for(let i=from;i<to;i++)if(summary[i]){
+      lo=Math.min(lo,summary[i][0]);hi=Math.max(hi,summary[i][1]);
+    }
+    if(lo===1&&hi===-1)continue;
+    ctx.moveTo(x,(1-hi)*canvas.height/2);
+    ctx.lineTo(x,(1-lo)*canvas.height/2);
+  }
+  ctx.stroke();
+}
+
+// Single generation owner on the reader. Consumers own identity and repaint.
+export async function buildWaveformOverview(source,{isSourceCurrent=()=>true,
+  onStart=()=>{},onBins=()=>{},onComplete=()=>{}}={}){
+  if(!isSourceCurrent()||!overviewNeedsResample(source))return;
+  const frames=source.sourceFrames,bins=overviewBinCount(frames);
+  // Preserve completed bins on retries; geometry is owned by the source,
+  // never by the current canvas. A resize cannot invalidate this grid.
+  if(source.overviewBinCount!==bins||source.overviewPeaks?.length!==bins){
+    source.overviewBinCount=bins;
+    source.overviewPeaks=Array.from({length:bins},()=>null);
+    source.overviewReadCount=0;
+  }
+  const peaks=source.overviewPeaks;
+  source.overviewReadCount=Number.isSafeInteger(source.overviewReadCount)?source.overviewReadCount:0;
+  const buildToken=advanceOverviewBuildToken(source);
+  source.overviewBuildComplete=false;
+  const isCurrent=()=>isSourceCurrent()&&source.overviewBuildToken===buildToken;
+  try{
+    onStart(peaks);
+    const batchBins=Math.max(1,Math.min(32,Math.floor(
+      (source.windowFrames??65_536)*bins/frames)));
+    for(let bin=0;bin<bins;){
+      if(!isCurrent())return;
+      if(peaks[bin]){bin++;continue;}
+      let after=bin+1;
+      while(after<bins&&after-bin<batchBins&&!peaks[after])after++;
+      let result=null;
+      for(let attempt=0;attempt<4&&!result;attempt++){
+        if(!isCurrent())return;
+        try{result=await readOverviewPeaks(source,bin,after,bins,{
+          shouldContinue:isCurrent,
+          onRead:()=>{source.overviewReadCount++;}
+        });}
+        catch{
+          if(attempt<3)await new Promise(resolve=>setTimeout(resolve,120));
+        }
+      }
+      if(!isCurrent())return;
+      if(result){
+        for(let i=bin;i<after;i++)peaks[i]=result[i-bin];
+        onBins(Math.floor(bin*frames/bins),Math.floor(after*frames/bins),bin,peaks);
+      }
+      bin=after;
+      await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    if(isCurrent()){source.overviewBuildComplete=true;onComplete(peaks);}
+  }finally{
+    // A canceled generation must not remain marked active forever. Preserve
+    // completed bins and permit a later consumer to resume the same reader.
+    // Do not change a newer generation's active/completed state.
+    if(source.overviewBuildToken===buildToken)source.overviewBuildComplete=true;
+  }
+}

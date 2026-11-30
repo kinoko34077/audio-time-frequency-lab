@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {overviewBinCount,overviewNeedsResample,readOverviewPeak,readOverviewPeaks} from "./waveform-range-peaks.mjs";
+import {buildWaveformOverview,drawOverviewPeaks,overviewBinCount,overviewNeedsResample,readOverviewPeak,readOverviewPeaks} from "./waveform-range-peaks.mjs";
 
 test("overview grid belongs to source length, not display size",()=>{
   assert.equal(overviewBinCount(740),740);
@@ -90,4 +90,64 @@ test("batched overview reads exact uneven bins in one bounded contiguous scan",a
   reads.length=0;
   assert.deepEqual(await readOverviewPeaks(source,0,4,4),expected);
   assert.deepEqual(reads,[[0,4],[4,4],[8,3]]);
+});
+
+
+test("shared overview builder publishes actual bins once and cancels superseded sources",async()=>{
+  let readCount=0,startCount=0,completeCount=0,current=true;
+  const updates=[];
+  const samples=Float32Array.from([.25,-.5,.75,-1]);
+  const source={sourceFrames:samples.length,maxReadFrames:2,windowFrames:4,
+    async read(startFrame,count,options){
+      assert.equal(options.priority,"waveform");readCount++;
+      return {startFrame,channels:[samples.slice(startFrame,startFrame+count)]};
+    }};
+  await buildWaveformOverview(source,{
+    isSourceCurrent:()=>current,
+    onStart:peaks=>{startCount++;assert.equal(peaks,source.overviewPeaks);},
+    onBins:(start,end,bin)=>updates.push([start,end,bin]),
+    onComplete:()=>completeCount++
+  });
+  assert.deepEqual(source.overviewPeaks,[[.25,.25],[-.5,-.5],[.75,.75],[-1,-1]]);
+  assert.deepEqual(updates,[[0,4,0]]);
+  assert.equal(readCount,2);
+  assert.equal(source.overviewBuildComplete,true);
+  await buildWaveformOverview(source,{onStart:()=>startCount++});
+  assert.equal(startCount,1);assert.equal(completeCount,1);assert.equal(readCount,2);
+  current=false;
+  await buildWaveformOverview({...source,overviewPeaks:null},{isSourceCurrent:()=>current,onStart:()=>startCount++});
+  assert.equal(startCount,1);
+});
+
+test("shared overview drawing preserves bin coordinates and leaves unavailable bins empty",()=>{
+  const segments=[],moves=[];
+  const ctx={clearRect(){},beginPath(){},stroke(){},moveTo(x,y){moves.push([x,y]);},lineTo(x,y){segments.push([x,y]);}};
+  const canvas={width:0,height:0,dataset:{},getBoundingClientRect:()=>({width:4}),getContext:()=>ctx};
+  const peaks=[[-.5,.5],null,[0,0],[.25,.75]];
+  drawOverviewPeaks(canvas,peaks,{ratio:1,cssHeight:8,minWidth:1,source:{overviewPeaks:peaks,overviewBinCount:4}});
+  assert.deepEqual(moves,[[0,2],[2,4],[3,1]]);
+  assert.deepEqual(segments,[[0,6],[2,4],[3,3]]);
+  assert.equal(canvas.dataset.overviewReadyBins,"3");
+});
+
+
+test("canceled overview can resume the same reader without rereading completed bins",async()=>{
+  let current=true;
+  const reads=[],updates=[];
+  const source={sourceFrames:4,windowFrames:2,maxReadFrames:2,
+    async read(startFrame,count){
+      reads.push([startFrame,count]);
+      return {startFrame,channels:[Float32Array.from({length:count},(_,i)=>(startFrame+i)/4)]};
+    }};
+  await buildWaveformOverview(source,{isSourceCurrent:()=>current,onBins:(start,end)=>{
+    updates.push([start,end]);current=false;
+  },onComplete:()=>assert.fail("canceled consumer must not receive completion")});
+  assert.deepEqual(source.overviewPeaks,[[0,0],[.25,.25],null,null]);
+  assert.equal(overviewNeedsResample(source),true);
+  current=true;
+  await buildWaveformOverview(source,{isSourceCurrent:()=>current});
+  assert.deepEqual(source.overviewPeaks,[[0,0],[.25,.25],[.5,.5],[.75,.75]]);
+  assert.deepEqual(reads,[[0,2],[2,2]]);
+  assert.deepEqual(updates,[[0,2]]);
+  assert.equal(overviewNeedsResample(source),false);
 });

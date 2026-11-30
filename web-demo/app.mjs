@@ -3,7 +3,7 @@ import {fullBandPartialOptions} from "./lab-contract.mjs";
 import {createModelStream} from "./lab-stream.mjs";
 import {createSourcePCMBridge} from "./source-pcm-bridge.mjs";
 import {createProgressiveAudioSource} from "./progressive-audio-source.mjs";
-import {advanceOverviewBuildToken,overviewBinCount,overviewNeedsResample,readOverviewPeaks} from "./waveform-range-peaks.mjs";
+import {buildWaveformOverview,drawOverviewPeaks,overviewNeedsResample} from "./waveform-range-peaks.mjs";
 import {returnToPlaySpeed,scrubSpeed,releaseScrubSpeed,scaleScrubInertia,scrubReturnDuration} from "./scrub-kinetics.mjs";
 import {createPlayerWaveEditor} from "./player-wave-editor.mjs";
 import {createDigitWheelPicker} from "./vendor/frequency-warp-ui/digit-wheel-picker.mjs";
@@ -1082,82 +1082,15 @@ function updateEngineInfo(){
 }
 
 function drawAudio(){
-  const canvas=$("#wave"),ratio=Math.min(devicePixelRatio||1,2);
-  const width=Math.max(240,Math.round(canvas.getBoundingClientRect().width*ratio));
-  const height=Math.round(120*ratio);
-  if(canvas.width!==width)canvas.width=width;
-  if(canvas.height!==height)canvas.height=height;
-  const source=state.source;
-  canvas.dataset.overviewGeneration=String(source?.overviewBuildToken??0);
-  canvas.dataset.overviewBins=String(source?.overviewBinCount??0);
-  canvas.dataset.overviewReads=String(source?.overviewReadCount??0);
-  canvas.dataset.overviewReadyBins=String(source?.overviewPeaks?.filter(Boolean).length??0);
-  const ctx=canvas.getContext("2d");
-  ctx.clearRect(0,0,canvas.width,canvas.height);
-  const summary=state.overviewPeaks;
-  if(!summary?.length){
-    ctx.strokeStyle="#33595f";ctx.lineWidth=ratio;ctx.beginPath();
-    ctx.moveTo(0,canvas.height/2);ctx.lineTo(canvas.width,canvas.height/2);
-    ctx.stroke();return;
-  }
-  ctx.strokeStyle="#4ed2b2";ctx.lineWidth=ratio;ctx.beginPath();
-  for(let x=0;x<canvas.width;x++){
-    const from=Math.floor(x*summary.length/canvas.width);
-    const to=Math.max(from+1,Math.floor((x+1)*summary.length/canvas.width));
-    let lo=1,hi=-1;
-    for(let i=from;i<to;i++)if(summary[i]){
-      lo=Math.min(lo,summary[i][0]);hi=Math.max(hi,summary[i][1]);
-    }
-    if(lo===1&&hi===-1)continue;
-    ctx.moveTo(x,(1-hi)*canvas.height/2);
-    ctx.lineTo(x,(1-lo)*canvas.height/2);
-  }
-  ctx.stroke();
+  drawOverviewPeaks($("#wave"),state.overviewPeaks,{source:state.source});
 }
 async function sampleSourceOverview(source){
-  if(state.source!==source||!overviewNeedsResample(source))return;
-  const frames=source.sourceFrames,bins=overviewBinCount(frames);
-  // Preserve completed bins on retries; geometry is owned by the source,
-  // never by the current canvas. A resize cannot invalidate this grid.
-  if(source.overviewBinCount!==bins||source.overviewPeaks?.length!==bins){
-    source.overviewBinCount=bins;
-    source.overviewPeaks=Array.from({length:bins},()=>null);
-    source.overviewReadCount=0;
-  }
-  const peaks=source.overviewPeaks;
-  state.overviewPeaks=peaks;
-  const buildToken=advanceOverviewBuildToken(source);
-  source.overviewBuildComplete=false;
-  const isCurrent=()=>state.source===source&&source.overviewBuildToken===buildToken;
-  const batchBins=Math.max(1,Math.min(32,Math.floor(
-    (source.windowFrames??65_536)*bins/frames)));
-  for(let bin=0;bin<bins;){
-    if(!isCurrent())return;
-    if(peaks[bin]){bin++;continue;}
-    let after=bin+1;
-    while(after<bins&&after-bin<batchBins&&!peaks[after])after++;
-    let result=null;
-    for(let attempt=0;attempt<4&&!result;attempt++){
-      if(!isCurrent())return;
-      try{result=await readOverviewPeaks(source,bin,after,bins,{
-        shouldContinue:isCurrent,
-        onRead:()=>{source.overviewReadCount++;}
-      });}
-      catch{
-        if(attempt<3)await new Promise(resolve=>setTimeout(resolve,120));
-      }
-    }
-    if(!isCurrent())return;
-    if(result){
-      for(let i=bin;i<after;i++)peaks[i]=result[i-bin];
-      drawAudio();
-      detailWaveEditor?.refreshOverview(
-        Math.floor(bin*frames/bins),Math.floor(after*frames/bins),bin);
-    }
-    bin=after;
-    await new Promise(resolve=>setTimeout(resolve,0));
-  }
-  if(isCurrent()){source.overviewBuildComplete=true;drawAudio();}
+  return buildWaveformOverview(source,{
+    isSourceCurrent:()=>state.source===source,
+    onStart:peaks=>{state.overviewPeaks=peaks;},
+    onBins:(start,end,bin)=>{drawAudio();detailWaveEditor?.refreshOverview(start,end,bin);},
+    onComplete:()=>drawAudio()
+  });
 }
 let activeWavePointer=null;
 function playPosition(){
