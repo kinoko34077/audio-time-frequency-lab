@@ -129,3 +129,25 @@ test("shared overview drawing preserves bin coordinates and leaves unavailable b
   assert.deepEqual(segments,[[0,6],[2,4],[3,3]]);
   assert.equal(canvas.dataset.overviewReadyBins,"3");
 });
+
+
+test("canceled overview can resume the same reader without rereading completed bins",async()=>{
+  let current=true;
+  const reads=[],updates=[];
+  const source={sourceFrames:4,windowFrames:2,maxReadFrames:2,
+    async read(startFrame,count){
+      reads.push([startFrame,count]);
+      return {startFrame,channels:[Float32Array.from({length:count},(_,i)=>(startFrame+i)/4)]};
+    }};
+  await buildWaveformOverview(source,{isSourceCurrent:()=>current,onBins:(start,end)=>{
+    updates.push([start,end]);current=false;
+  },onComplete:()=>assert.fail("canceled consumer must not receive completion")});
+  assert.deepEqual(source.overviewPeaks,[[0,0],[.25,.25],null,null]);
+  assert.equal(overviewNeedsResample(source),true);
+  current=true;
+  await buildWaveformOverview(source,{isSourceCurrent:()=>current});
+  assert.deepEqual(source.overviewPeaks,[[0,0],[.25,.25],[.5,.5],[.75,.75]]);
+  assert.deepEqual(reads,[[0,2],[2,2]]);
+  assert.deepEqual(updates,[[0,2]]);
+  assert.equal(overviewNeedsResample(source),false);
+});

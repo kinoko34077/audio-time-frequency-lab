@@ -127,35 +127,43 @@ export async function buildWaveformOverview(source,{isSourceCurrent=()=>true,
     source.overviewReadCount=0;
   }
   const peaks=source.overviewPeaks;
+  source.overviewReadCount=Number.isSafeInteger(source.overviewReadCount)?source.overviewReadCount:0;
   const buildToken=advanceOverviewBuildToken(source);
   source.overviewBuildComplete=false;
   const isCurrent=()=>isSourceCurrent()&&source.overviewBuildToken===buildToken;
-  onStart(peaks);
-  const batchBins=Math.max(1,Math.min(32,Math.floor(
-    (source.windowFrames??65_536)*bins/frames)));
-  for(let bin=0;bin<bins;){
-    if(!isCurrent())return;
-    if(peaks[bin]){bin++;continue;}
-    let after=bin+1;
-    while(after<bins&&after-bin<batchBins&&!peaks[after])after++;
-    let result=null;
-    for(let attempt=0;attempt<4&&!result;attempt++){
+  try{
+    onStart(peaks);
+    const batchBins=Math.max(1,Math.min(32,Math.floor(
+      (source.windowFrames??65_536)*bins/frames)));
+    for(let bin=0;bin<bins;){
       if(!isCurrent())return;
-      try{result=await readOverviewPeaks(source,bin,after,bins,{
-        shouldContinue:isCurrent,
-        onRead:()=>{source.overviewReadCount++;}
-      });}
-      catch{
-        if(attempt<3)await new Promise(resolve=>setTimeout(resolve,120));
+      if(peaks[bin]){bin++;continue;}
+      let after=bin+1;
+      while(after<bins&&after-bin<batchBins&&!peaks[after])after++;
+      let result=null;
+      for(let attempt=0;attempt<4&&!result;attempt++){
+        if(!isCurrent())return;
+        try{result=await readOverviewPeaks(source,bin,after,bins,{
+          shouldContinue:isCurrent,
+          onRead:()=>{source.overviewReadCount++;}
+        });}
+        catch{
+          if(attempt<3)await new Promise(resolve=>setTimeout(resolve,120));
+        }
       }
+      if(!isCurrent())return;
+      if(result){
+        for(let i=bin;i<after;i++)peaks[i]=result[i-bin];
+        onBins(Math.floor(bin*frames/bins),Math.floor(after*frames/bins),bin,peaks);
+      }
+      bin=after;
+      await new Promise(resolve=>setTimeout(resolve,0));
     }
-    if(!isCurrent())return;
-    if(result){
-      for(let i=bin;i<after;i++)peaks[i]=result[i-bin];
-      onBins(Math.floor(bin*frames/bins),Math.floor(after*frames/bins),bin,peaks);
-    }
-    bin=after;
-    await new Promise(resolve=>setTimeout(resolve,0));
+    if(isCurrent()){source.overviewBuildComplete=true;onComplete(peaks);}
+  }finally{
+    // A canceled generation must not remain marked active forever. Preserve
+    // completed bins and permit a later consumer to resume the same reader.
+    // Do not change a newer generation's active/completed state.
+    if(source.overviewBuildToken===buildToken)source.overviewBuildComplete=true;
   }
-  if(isCurrent()){source.overviewBuildComplete=true;onComplete(peaks);}
 }
