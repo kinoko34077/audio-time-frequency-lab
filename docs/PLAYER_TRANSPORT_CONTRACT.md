@@ -1,8 +1,22 @@
 # Audio Lab — Source-time transport contract (#36)
 
+## 現行製品契約（2026-12-01、#36 / #124 / #159）
+
+通常製品は音源を聴きながら速度・音程・位置・極短区間を直接操作するプレイヤー。処理モデル比較は別タブ、再生操作と音源は共有する。初期研究要件は [SPECIFICATION.md](SPECIFICATION.md) に保存。通常経路の能力正本は [model-route.mjs](../web-demo/model-route.mjs)。
+
+- 既定PV、STFT/Granular/Rust/WASM/WSOLA/Dual/AMも実際の固有DSPを選択する。個別波長OFFの7モデルは連続PCM経路、符号付き速度 −8..+8（0は時間凍結、Pauseとは別）、独立音程 ±12半音、整数sample区間 [A,B) を持つ。個別波長ONの任意研究経路は能力を別判定し、.5–2倍制限等を黙示拡張しない。音響品質や欠損ゼロの全面受入とは区別。
+- 詳細波形は固定中央ヘッドと移動する音源座標、全体波形は固定全長時刻・現在位置・可視窓・A/Bを独立表示。同一描画snapshot/座標変換を目盛・描画・hit判定で使い、時間繰上がり・表示倍率変更・resizeで位置を改変しない。整数sampleと時刻の変換はsource sample rateに従う。既知無音・未取得・読込中・取得失敗・音源外を区別し、粗い拡大画像で欠測を隠さない。高倍率では左右sample点/線を描画、bounded PCMとpeak summaryを再利用する。
+- 通常seekとA/Bのhitを分離。精密指定は現在時刻のボタンまたは波形のEnter/Spaceから開く。sample/時刻入力、1 sample調整、区間長、長さ維持移動、適用/取消を扱う。矢印・Home/Endは位置操作でありPlayを開始しない。全体波形の通常矢印は2秒、詳細波形は0.1秒（Shiftは表示範囲に応じた移動）。ドラッグ・ピンチ・長押し・取消は操作間の競合を避ける。
+- Markタップで目印を追加/削除、長押しで全削除。精密指定の目印編集で選択・位置変更・前後移動・選択位置へseek・削除・近接目印からA/B・一段Undo。衝突は拒否、新音源でUndoを破棄し、旧音源の操作を新音源へ適用しない。直接marker drag・全域snapの追加は採用していない。
+- 速度と音程の個別resetは既存context menu（速度1倍、音程0半音）。長押し早送り/巻戻しは設定速度の4倍を基準に方向指定、±8で飽和、0は保持、解放で指定速度へ復帰。設定値と一時スクラブ/シャトル速度を混同しない。
+- 共通再生音量0–100%とmuteは再生系の保護gainとは別の利用者設定。muteは設定音量を保持、解除で復元。通常PCM/Workerで実出力検証済み、旧研究BufferSource直接実測は未実施。今回の新規永続設定は音量/muteのみ（既存scrub慣性設定は保持）。音源や位置/区間/マーカーの自動再読込は採用していない。
+- WAV出力はHOLD。#124 U08は参照画像待ち。個別波長は任意、物理端末・聴感は機械検証と別判定（devflow #1213）。既知のprogressiveLoop missingFrames再発と未解決の音響問題は #113 / #2 が所有。#159 S1–S6の限定機械・公開受入は完了、これをDSP全品質の証明としない。
+
+受入証拠: [#159](https://github.com/kinoko34077/audio-time-frequency-lab/issues/159) / [最終CI・Pages](https://github.com/kinoko34077/audio-time-frequency-lab/actions/runs/46569832295)。現行進捗/次Actionは [#36](https://github.com/kinoko34077/audio-time-frequency-lab/issues/36) と [#113](https://github.com/kinoko34077/audio-time-frequency-lab/issues/113)。以下の日時付き旧候補・試験は当時の履歴であり再実装指示ではない。
+
 ## 2026-11-25 scrub inertia baseline amendment (#124 U13)
 
-Implementation candidate until exact-head CI / Review / main and Pages acceptance. The slider retains 0–300%, its stored percentage and the existing signed ±8× transport bound. Moving release uses the existing scaled signed throw speed and cubic convergence to the configured playback speed, with return duration `1000 * (1 + strength)` ms (strength = percentage / 100). At 100%, 150%, 300% this is 2s, 2.5s, 4s respectively. A stationary release or 0% retains the previous 1s return, without a throw. Dragging again, shuttle, pause, or cancel interrupts the temporary override; canonical speed/pitch remain unchanged. Historical fixed 480ms/1s throw evidence is not today's duration contract. The numerical baseline is a proposed tuning value responding to the stronger-inertia request, not physical-device subjective acceptance.
+Accepted in PR #128; main CI/Pages #45505412477 succeeded. The slider retains 0–300%, its stored percentage and the existing signed ±8× transport bound. Moving release uses the existing scaled signed throw speed and cubic convergence to the configured playback speed, with return duration `1000 * (1 + strength)` ms (strength = percentage / 100). At 100%, 150%, 300% this is 2s, 2.5s, 4s respectively. A stationary release or 0% retains the previous 1s return, without a throw. Dragging again, shuttle, pause, or cancel interrupts the temporary override; canonical speed/pitch remain unchanged. Historical fixed 480ms/1s throw evidence is not today's duration contract. The numerical baseline is a proposed tuning value responding to the stronger-inertia request, not physical-device subjective acceptance.
 
 
 ## Current scope amendment — 2026-11-23 (user decision)
@@ -20,7 +34,7 @@ Implementation candidate until exact-head CI / Review / main and Pages acceptanc
 - U06: the standard speed, pitch, inertia and four model-range controls have compact −/+ endpoints. Tap changes one existing slider step; holding repeats the same step. Fine speed/pitch adjusts the precise accepted canonical value by 0.01×/0.1 semitone even when outside the visible rail, clamping only to the full parameter limit. Model controls retain their native discrete choices, enabled/disabled rules and window consistency; input/change follow the existing update path. The same shared press lifecycle powers waveform zoom with its existing continuous curve. Release, pointer cancellation, lost capture, window blur and hidden document stop repeat.
 - U14: numeric readouts may change their text or internal input width, but not the position or length of the associated rail or its endpoint buttons in a stable viewport. Reserve the inertia percentage column for its entire existing 0–300% domain independently of the number of digits; keep tabular figures and existing step/storage. This is a layout contract, not a change to parameter precision.
 - U07: the normal player's source link is a compact single-line footer; no stacked footer margins or padded secondary panel. On a phone or standalone window, include safe-area insets on all four edges and use the dynamic viewport. A tall viewport allocates spare height to the waveform; a short landscape viewport uses natural document scroll instead of clipping or overlapping controls. Rotation preserves loaded source and parameter state. Legacy compatibility tools retain their separate layout.
-- After the Phase-Vocoder default-setting slice, further audio DSP, sound-quality and device work remains held until the user explicitly requests it, apart from the separately accepted staged-source-loading follow-up below. Keep the WAV and U3 residual-click holds. Physical iOS/Android behavior remains unverified.
+- The 2026-11-19 hold was subsequently amended by #36/#113/#124/#159 and does not prohibit their accepted work. Keep the WAV and U3 residual-click holds. Physical iOS/Android behavior remains unverified.
 
 ## Progressive local source reads (2026-11-19; active Owner #36 follow-up)
 
@@ -31,7 +45,7 @@ Implementation candidate until exact-head CI / Review / main and Pages acceptanc
 - Replacement is committed only after metadata and a real first PCM range succeed. A failed, unsupported or canceled replacement preserves the previous playable file. Stale decoder work is disposed on replacement/page close.
 - This source-load integration does not release the held WAV full-file export or U3 quality work. Desktop Chrome tests are not physical iOS/Android acceptance.
 
-## 2026-11-17 Rust engine-3 shared source-time integration (#36)
+## Historical evidence — 2026-11-17 Rust engine-3 shared source-time integration (#36)
 
 **Status: implementation candidate; local Rust/WASM, recorded/synthetic PCM, native Chrome AudioWorklet and full-page model-selection/playback checks pass. Exact-head CI/review, main integration and published-asset readback are pending.** The live model now enters the persistent source-PCM Worklet when individual-period processing is OFF. The common PCM renderer remains the sole source clock/cache owner and advances transport once per output block. Rust receives analysis windows at timeline.sourceFrameAt(...); it does not own or advance a second source cursor.
 
@@ -40,7 +54,7 @@ Implementation candidate until exact-head CI / Review / main and Pages acceptanc
 - Individual-period ON remains the legacy Worker path with its separate processing capability limits; it does not inherit Rust's source-time capabilities. It reads source PCM through the shared progressive reader, so the player has no 600-second cap. The WAV export hold is unchanged.
 - Deterministic local evidence covers 44.1→48 kHz source-rate handling, 440→660/880 Hz partial output, residual-enabled PCM, 0/+8/−8 traversal, short-loop source-window wrapping, and Rust-vs-PV difference. Chrome 157 measured audible 880 Hz output during 0×/+12 semitones, confirmed bounded A/B playback, reverse −8, scrub, and no source-cache misses. The staged UI loaded a WAV and started the selected Rust engine with shared speed/pitch values. With recorded CC0 Meta Piano PCM through the Rust route, browser output RMS measured +1× 0.03183, 0× 0.02534 and −1× 0.02669; waveform drag emitted reverse scrub and the shared 480ms throw returned toward +1× while retaining one Worklet. These checks do not establish perceptual quality across recordings, browser CPU headroom, physical iOS/Android behavior, or DAC presentation latency. Keep those open until observed directly.
 
-## 2026-11-17 AM-envelope native source-time DSP (Owner #36, PR #84 candidate)
+## Historical evidence — 2026-11-17 AM-envelope native source-time DSP (Owner #36, PR #84 candidate)
 
 **Status: implementation candidate until exact-head CI/formal Review/main Pages acceptance.** Normal AM (individual-period OFF) uses the same PCM renderer, cache, source-time clock, loop bounds, zero/reverse/signed speed, scratch and render receipts as native STFT/PV/WSOLA/Dual. The AM model supplies **only sound**: a genuine peak-locked PV carrier, a local original-source RMS envelope estimate (12ms), a processed RMS envelope (12ms) and a bounded (.72–1.28) gain correction smoothed over 35ms, adapting the existing offline `amVocoder()` behavior. It never owns a second source cursor or A/B wrapping. This cannot be presented as a PV alias: differential PCM gain/shape is an acceptance requirement.
 
@@ -78,12 +92,12 @@ Current user request and [Issue #36](https://github.com/kinoko34077/audio-time-f
 1. Source position and A/B endpoints are measured in **the original decoded PCM sample frames**. Source and output device sample rates may differ. Never confuse source time, scheduled output time, AudioContext time, visual playhead, and audible time.
 2. A/B is the ordered, end-exclusive interval [A,B), with integer endpoints 0 <= A < B <= sourceFrames. A one-sample interval is **selectable**. It is not a guarantee that one sample will produce a natural sustained pitch.
 3. Canonical playback speed is signed finite Float64 -8..8. Negative = backwards along source time; zero = freeze source time (NOT silent Pause); positive = forwards. The speed rail defaults to ±2 and can be switched to ±1/±2/±4/±8, up to ±8. The rail range is presentation-only and must not erase a previously typed canonical value. Display normally rounds to two decimals; editor exposes original value with at least 0.001 resolution. Never snap typed values silently.
-4. For each output sample, fractional source-frame coordinate advances by speed * sourceSampleRate / outputSampleRate. The future renderer owns interpolation, synthesis phase and latency. Source frame index for PCM lookup is floor(source-coordinate). This pure mapper itself does not supply or interpolate audio.
+4. For each output sample, fractional source-frame coordinate advances by speed * sourceSampleRate / outputSampleRate. The renderer owns interpolation, synthesis phase and latency. Source frame index for PCM lookup is floor(source-coordinate). This pure mapper itself does not supply or interpolate audio.
 5. If looping, wrap modulo [A,B) in both directions, including when 128 rendered frames at ±8 speed cross multiple laps. Changing an enabled loop's bounds with the head outside moves to A for nonnegative speed or B-1 for negative speed. Seeking within the active loop preserves that position.
 6. Without looping, a read beyond the source ends returns null (does not unexpectedly repeat). Render-time advance saturates the public position at 0 or sourceFrames **and retains an exhausted state** after crossing either unlooped terminus. Subsequent render quanta read null until a seek, actual directional reversal back toward the source, or enabled loop intentionally re-arms playback. Same-direction speed-magnitude edits and setting speed=0 preserve the exhausted state; they do not resurrect the terminal sample. A seek to the same clamped coordinate is meaningful if it re-arms an exhausted stream. Negative speed starting at source EOF starts on the last available sample.
 7. The render-time advance(n) method returns only the scalar source-frame coordinate and allocates no frozen state snapshot; UI callers may request the immutable state getter separately. Every distinct user command increments source-time control revision once; rendering frames does not. No-op commands do not increment it. DSP requested/applied revisions are separate and must not be conflated with transport revision.
 
-## Current DSP capability matrix, not implementation acceptance
+## Historical DSP capability matrix at 8caa8f3 (superseded by current product contract)
 
 | Required signed speed | Current main at 8caa8f3 | To implement and verify |
 | --- | --- | --- |
@@ -97,7 +111,7 @@ Pitch remains independent, current accepted range ±12 semitones unless separate
 
 ## Integration rules
 
-- Audio Lab existing lab-stream.mjs has CHUNK_SECONDS=1.5 and schedules new AudioBufferSourceNode instances. Extending planChunk with A/B parameters does not solve the no-gap requirement. A continuous bounded PCM producer and real-time renderer must implement the mapping rather than relying on a 1.5s Worker buffer at each loop.
+- Historical pre-continuous route: Audio Lab lab-stream.mjs has CHUNK_SECONDS=1.5 and schedules new AudioBufferSourceNode instances. Extending planChunk with A/B parameters does not solve the no-gap requirement. A continuous bounded PCM producer and real-time renderer must implement the mapping rather than relying on a 1.5s Worker buffer at each loop.
 - **Do not widen liveFactors validation alone.** The p/s ratio is undefined for zero and a negative value is not an established reverse-time/pitch-independent synthesis path.
 - Separate source time, PCM frame access, time-stretch/pitch DSP, UI input drafts/rail/display, output clock and audible latency. A UI request is not proof that a DSP backend has applied it; use existing playback-feedback semantics for explicit applied acknowledgment.
 - Do not copy Frequency Warp dual-thumb.mjs semantics: its two values are unordered; musical time A/B bounds are ordered and refer to source sample coordinates.
@@ -111,7 +125,7 @@ Pitch remains independent, current accepted range ±12 semitones unless separate
 - Measure UI event -> requested -> applied -> rendered -> audible latency separately. Do not report a zero-ms physical response merely because a 128-frame callback exists.
 - Physical iPhone Safari waveform gesture, source picker, background/resume, CPU/underrun and real recordings remain independent acceptance; emulated Chromium is not sufficient.
 
-**Next:** R2 must establish real-time PCM continuity under source-window underruns, loop changes, long recordings and audio-thread load. R1 was already reviewed and merged. Keep gapless and zero/negative musical sonic acceptance OPEN until measured.
+**Historical next action (2026-11-13; not a current work instruction):** R2 must establish real-time PCM continuity under source-window underruns, loop changes, long recordings and audio-thread load. R1 was already reviewed and merged. Keep gapless and zero/negative musical sonic acceptance OPEN until measured.
 
 ## R2 bounded experimental source-PCM slice (not full R2 acceptance)
 
