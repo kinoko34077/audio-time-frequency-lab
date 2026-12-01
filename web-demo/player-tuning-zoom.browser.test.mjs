@@ -360,7 +360,7 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
     // bounded source reader. This tests visual coordinates, not DSP quality.
     const longRuler=await page.evaluate(async()=>{
       const {createPlayerWaveEditor}=await import("./player-wave-editor.mjs");
-      const rate=48000,sourceFrames=4*3600*rate;
+      const rate=48000;let sourceFrames=4*3600*rate;
       let position=0,maxRead=0,seekCommands=0;
       const source={sourceFrames,maxReadFrames:32768,
         overviewPeaks:Array.from({length:96},()=>[-.1,.1]),
@@ -379,7 +379,8 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
       const a=document.createElement("span"),b=document.createElement("span");
       a.className="wave-marker wave-marker-a";b.className="wave-marker wave-marker-b";
       const zoomIn=document.createElement("button"),zoomOut=document.createElement("button"),zoomLabel=document.createElement("output");
-      holder.append(canvas,ruler,a,b,zoomIn,zoomOut,zoomLabel);document.body.append(holder);
+      const legend=document.querySelector(".wave-sample-key").cloneNode(true);
+      holder.append(canvas,ruler,a,b,zoomIn,zoomOut,zoomLabel,legend);document.body.append(holder);
       const editor=createPlayerWaveEditor({canvas,wrap:holder,rulerTicks:ticks,
         overviewSelection:document.createElement("div"),markerA:a,markerB:b,
         zoomIn,zoomOut,zoomLabel,getPosition:()=>position,
@@ -417,13 +418,54 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
         // clipped, not silently recentered to show a different position.
         for(let i=0;i<32;i++)zoomOut.click();
         for(const frame of [0,sourceFrames/2,sourceFrames-1])measure("full",frame);
-        return {cases,maxRead,seekCommands};
+        // Same production editor, now an actual stereo sample source.
+        // No signal may be invented while the bounded PCM read is pending.
+        sourceFrames=128;position=64/rate;
+        const colors=[[117,217,197],[143,184,255]];
+        const hasColor=(fx,fy,index)=>{
+          const ctx=canvas.getContext("2d"),x=Math.round(fx*canvas.width),y=Math.round(fy*canvas.height);
+          const left=Math.max(0,x-4),top=Math.max(0,y-4),
+            w=Math.min(canvas.width-left,9),h=Math.min(canvas.height-top,9);
+          const pixels=ctx.getImageData(left,top,w,h).data,target=colors[index];
+          for(let i=0;i<pixels.length;i+=4)
+            if(Math.abs(pixels[i]-target[0])<25&&Math.abs(pixels[i+1]-target[1])<25&&
+               Math.abs(pixels[i+2]-target[2])<25)return true;
+          return false;
+        };
+        const stereo={sourceFrames,channelCount:2,maxReadFrames:32768,overviewPeaks:[[-.5,.5]],
+          async read(startFrame,frameCount){
+            maxRead=Math.max(maxRead,frameCount);
+            await new Promise(resolve=>setTimeout(resolve,35));
+            return {startFrame,channels:[0,1].map(channel=>Float32Array.from({length:frameCount},(_,i)=>{
+              const n=startFrame+i;if(n===66)return 0;
+              return (n%2===0?.5:-.25)*(channel===0?1:-1);
+            }))};
+          }};
+        editor.setSource(stereo,rate);
+        for(let i=0;i<8;i++)zoomIn.click();
+        editor.refresh(true);
+        const pending=!hasColor(.5,.3,0)&&!hasColor(.5,.7,1);
+        await new Promise(resolve=>setTimeout(resolve,180));
+        editor.refresh(true);
+        const samples={span:editor.spanFrames,mode:holder.dataset.waveformMode,
+          legend:getComputedStyle(legend).display!=="none",label:zoomLabel.textContent,
+          pending,leftPoint:hasColor(.5,.3,0),rightPoint:hasColor(.5,.7,1),
+          leftConnection:hasColor(.75,.45,0),rightConnection:hasColor(.75,.55,1)};
+        position=66/rate;editor.refresh(true);
+        samples.silentPoint=hasColor(.5,.5,0)||hasColor(.5,.5,1);
+        position=0;editor.refresh(true);
+        samples.outsideBlank=!hasColor(.25,.3,0)&&!hasColor(.25,.7,1);
+        return {cases,maxRead,seekCommands,samples};
       }finally{editor.setSource(null,rate);holder.remove();}
     });
     assert.equal(longRuler.seekCommands,0,"visual zoom does not issue seek");
     assert.ok(longRuler.maxRead<=32768,"long ruler fixture stays bounded");
     assert.ok(longRuler.cases.every(c=>c.count>0&&c.anchorError<=1.5&&c.carry&&c.unique&&c.inside&&c.disjoint),
       "long/sample/edge ruler DOM coordinates: "+JSON.stringify(longRuler));
+    const sample=longRuler.samples;
+    assert.ok(sample.span===2&&sample.mode==="samples"&&sample.legend&&sample.label==="2 smp"&&
+      sample.pending&&sample.leftPoint&&sample.rightPoint&&sample.leftConnection&&sample.rightConnection&&
+      sample.silentPoint&&sample.outsideBlank,"actual stereo sample raster: "+JSON.stringify(sample));
     console.log("S1_LONG_RULER_DOM "+JSON.stringify(longRuler));
   }finally{
     try{
