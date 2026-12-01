@@ -2,7 +2,7 @@
 // The existing model DSP renders bounded chunks in a module Worker. Its PCM
 // feeds the persistent source-time Worklet, which alone advances playback.
 import {createSourcePCMBridge} from "./source-pcm-bridge.mjs";
-import {createAudioOutputLevel} from "./audio-output-level.mjs";
+import {createAudioOutputLevel,validateOutputLevel} from "./audio-output-level.mjs";
 import {RENDERED_CHUNK_SLOTS} from "./source-pcm-renderer.mjs";
 export const CHUNK_SECONDS=1.5;
 export function requiredSeekChunkCount({totalFrames,sampleRate,speed,
@@ -77,6 +77,7 @@ export function planChunk({totalFrames,sampleRate,speed,startSeconds,startFrame=
     coreFrames:central,nextSeconds:nextFrame/sampleRate};
 }
 export async function createModelStream({ctx,source,sourceChannels,sampleRate,speed,semitones,model,fftSize,shortFftSize=512,longFftSize=fftSize,referenceWindows,periodCycles=8,jointBackend=null,startSeconds=0,loopStartFrame=0,loopEndFrame=null,loopEnabled=true,outputPreference={volume:100,muted:false},onStatus=()=>{},onStarted=()=>{},onFailure=()=>{}}){
+  outputPreference=validateOutputLevel(outputPreference);
   const totalFrames=source?.sourceFrames??sourceChannels?.[0]?.length;
   const channelCount=source?.channelCount??sourceChannels?.length;
   const duration=totalFrames/sampleRate;
