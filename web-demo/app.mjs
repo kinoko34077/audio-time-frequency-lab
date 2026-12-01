@@ -463,12 +463,12 @@ if(PLAYER_GRANULAR_AVAILABLE){
         }
       })),
       {label:"速度を1倍に戻す",onSelect:()=>editGranular("speed","1")},
-      {label:"桁ロール",onSelect:()=>wheelActions.speed?.()}
+      ...(wheelActions.speed?[{label:"桁ロール",onSelect:wheelActions.speed}]:[])
     ]});
   attachParameterContextMenu({doc:document,targets:[$("#granular-pitch-label"),$("#granular-pitch-value")],
     suppressClickAfterHold:true,getItems:()=>[
       {label:"音程を0半音に戻す",onSelect:()=>editGranular("pitch","0")},
-      {label:"桁ロール",onSelect:()=>wheelActions.pitch?.()}
+      ...(wheelActions.pitch?[{label:"桁ロール",onSelect:wheelActions.pitch}]:[])
     ]});
   refreshGranular();
 }
