@@ -11,7 +11,8 @@ import {attachParameterContextMenu} from "./vendor/frequency-warp-ui/parameter-c
 import {mountRangeStepButtons,incrementCanonical} from "./range-stepper.mjs";
 import {toggleSourceMarker,reconcileLoopEndpoint,shiftLoopToFrame,moveSourceMarker,adjacentSourceMarker,nearestMarkerLoop} from "./player-ab-markers.mjs";
 import {primaryModelCapability,isContinuousPCMModel} from "./model-route.mjs";
-import {SPEED_RAIL_PRESETS,validatePlaybackSpeed,validateSpeedRailRange,speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput} from "./source-timeline.mjs";
+import {SPEED_RAIL_PRESETS,validatePlaybackSpeed,validateSpeedRailRange,speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput,keyboardSourceFrame} from "./source-timeline.mjs";
+import {bindPressRepeat} from "./press-repeat.mjs";
 import {frequencyFromSlider,sliderFromFrequency,holdFromFrequency,drawCrusherPreview} from "./crusher-visual.mjs";
 import {drawFrequencyGraph} from "./graph.mjs";
 import {mountDualThumb} from "./dual-thumb.mjs";
@@ -685,6 +686,7 @@ function loadPrecisionTarget(){
     $("#precision-marker-jump").disabled=$("#precision-marker-remove").disabled=draft.markerFrame===null;
     $("#precision-marker-loop").disabled=!nearestMarkerLoop(draft.markers,draft.position,draft.frames);
     $("#precision-marker-undo").disabled=!markerUndo;
+    $("#precision-marker-clear").disabled=!draft.markers.length;
   }
   draft.frame=clamp(target==="seek"?draft.position:target==="marker"?draft.markerFrame??0:
     target==="b"?draft.loop.b:draft.loop.a,min,max);
@@ -723,6 +725,8 @@ function precisionMarkerCommand(command){
   if(command==="undo"){
     if(!markerUndo)return;
     loopMarkers=markerUndo;markerUndo=null;refreshAB();
+  }else if(command==="clear"){
+    clearLoopMarkers();
   }else if(command==="remove"){
     if(draft.markerFrame===null)return;
     replaceLoopMarkers(loopMarkers.filter(frame=>frame!==draft.markerFrame));
@@ -737,7 +741,7 @@ function precisionMarkerCommand(command){
   }
   precisionDialog.close();
 }
-for(const command of ["prev","next","jump","remove","loop","undo"])
+for(const command of ["prev","next","jump","remove","loop","undo","clear"])
   $("#precision-marker-"+command).addEventListener("click",()=>precisionMarkerCommand(command));
 function readPrecisionInput(unit){
   if(!precisionDraft)return;
@@ -791,7 +795,7 @@ function replaceLoopMarkers(next){
 }
 function toggleMarkerAtCurrentFrame(frame=currentSourceFrame()){
   if(!hasAudioSource())return;
-  replaceLoopMarkers(toggleSourceMarker(loopMarkers,frame));
+  replaceLoopMarkers(toggleSourceMarker(loopMarkers,clamp(frame,0,sourceFrames()-1)));
 }
 function clearLoopMarkers(){
   replaceLoopMarkers([]);
@@ -807,66 +811,16 @@ function toggleLoop(){
   input.checked=!input.checked;
   input.dispatchEvent(new Event("change",{bubbles:true}));
 }
-function installAudioStretchAction(element,{single,long,preventDefault=false}){
-  const nativeToggle=element.querySelector('input[type="checkbox"]');
-  let holdTimer=0,longPressFired=false,gestureCanceled=false;
-  let activePointerId=null,pointerContext=null,suppressClick=false;
+function installAudioStretchAction(element,{single,long}){
+  let captured=null;
   const contextAt=event=>({sourceFrame:Number.isSafeInteger(event?.sourceFrame)?
     event.sourceFrame:currentSourceFrame()});
-  const clearHold=()=>{if(holdTimer){clearTimeout(holdTimer);holdTimer=0;}};
-  element.addEventListener("pointerdown",event=>{
-    if(event.button!==0||event.isPrimary===false)return;
-    activePointerId=event.pointerId;
-    pointerContext=contextAt(event);
-    gestureCanceled=false;longPressFired=false;
-    try{element.setPointerCapture(event.pointerId);}catch{}
-    holdTimer=window.setTimeout(()=>{
-      holdTimer=0;longPressFired=true;
-      long(pointerContext);
-    },520);
-  });
-  const cancelOnPointerExit=event=>{
-    if(event.pointerId!==activePointerId||!holdTimer)return;
-    const bounds=element.getBoundingClientRect();
-    const margin=8;
-    if(event.clientX<bounds.left-margin||event.clientX>bounds.right+margin||
-       event.clientY<bounds.top-margin||event.clientY>bounds.bottom+margin){
-      clearHold();gestureCanceled=true;suppressClick=true;
-    }
-  };
-  element.addEventListener("pointermove",cancelOnPointerExit);
-  window.addEventListener("pointermove",cancelOnPointerExit);
-  const release=event=>{
-    if(event.pointerId!==activePointerId)return;
-    clearHold();activePointerId=null;
-    if(gestureCanceled){
-      window.setTimeout(()=>{suppressClick=false;gestureCanceled=false;},0);
-    }
-  };
-  const cancel=event=>{
-    if(event.pointerId!==activePointerId)return;
-    clearHold();activePointerId=null;pointerContext=null;
-    gestureCanceled=true;longPressFired=false;suppressClick=true;
-    window.setTimeout(()=>{suppressClick=false;gestureCanceled=false;},0);
-  };
-  element.addEventListener("pointerup",release);
-  element.addEventListener("pointercancel",cancel);
-  element.addEventListener("lostpointercapture",event=>{
-    if(event.pointerId===activePointerId){clearHold();activePointerId=null;}
-  });
-  window.addEventListener("pointerup",release);
-  window.addEventListener("pointercancel",cancel);
-  element.addEventListener("click",event=>{
-    // Keyboard activation and programmatic checkbox clicks have no pointer
-    // gesture to disambiguate. Keep the checkbox's native single-toggle path.
-    if(nativeToggle&&event.target===nativeToggle&&event.detail===0)return;
-    if(preventDefault)event.preventDefault();
-    if(event.button!==0&&event.detail!==0)return;
-    if(suppressClick||gestureCanceled){suppressClick=false;gestureCanceled=false;return;}
-    const context=pointerContext||contextAt(event);
-    pointerContext=null;
-    if(longPressFired){longPressFired=false;return;}
-    single(context);
+  // Shared press lifecycle owns cancellation, blur, visibility and capture.
+  // Preserve source time captured on pointer-down and the one-shot 520ms hold.
+  bindPressRepeat(element,{delay:520,exitMargin:8,
+    onPress:event=>{captured=contextAt(event);if(event.pointerType==="mouse")element.focus({preventScroll:true});},
+    onTap:event=>single(event?.type==="click"?contextAt(event):captured??contextAt(event)),
+    onHoldStart:()=>{long(captured??contextAt());return false;}
   });
 }
 installAudioStretchAction($("#player-marker-toggle"),{
@@ -883,8 +837,7 @@ installAudioStretchAction($("#player-loop-b-now"),{
 });
 installAudioStretchAction($("#player-loop-toggle"),{
   single:toggleLoop,
-  long:resetFullTrackLoop,
-  preventDefault:true
+  long:resetFullTrackLoop
 });
 function message(text,type="info"){
   const node=$("#status");
@@ -1292,8 +1245,16 @@ function paintPlayhead(force=false){
   // playPosition, displayPlayPosition and the existing seek queues.
   const seconds=displayPlayPosition(),length=duration();
   const clock=$("#elapsed");
-  clock.textContent=fmtTime(seconds);
+  const time=fmtTime(seconds);
+  if(clock.textContent!==time){
+    clock.textContent=time;
+    clock.setAttribute("aria-label","位置・区間・目印を精密指定："+time);
+  }
   if(clock.disabled!==!hasAudioSource())clock.disabled=!hasAudioSource();
+  const overview=$("#wave"),n=sourceFrames();
+  for(const [name,value] of [["aria-valuemax",String(Math.max(0,n-1))],
+    ["aria-valuenow",String(clamp(Math.round(seconds*(state.decoded?.sampleRate||48000)),0,Math.max(0,n-1)))],
+    ["aria-valuetext",time]])if(overview.getAttribute(name)!==value)overview.setAttribute(name,value);
   $("#duration").textContent=fmtTime(length);
   $("#playhead").style.left=(length?clamp(seconds/length,0,1)*100:0)+"%";
   detailWaveEditor?.refresh(force,seconds);
@@ -1529,16 +1490,17 @@ detailWaveEditor=createPlayerWaveEditor({
   }
 });
 $("#wave").addEventListener("keydown",e=>{
-  if(!hasAudioSource())return;
+  if(!hasAudioSource()||e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==="Enter"||e.key===" "){
-    e.preventDefault();play(preferredWaveMode(),state.seek).catch(err=>message(err.message,"error"));
-  }else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
-    e.preventDefault();const diff=e.key==="ArrowLeft"?-2:2;
-    const pos=clamp(playPosition()+diff,0,Math.max(0,duration()-.01));
-    state.seek=pos;
-    if(state.player)seek(pos);
-    refreshStatusSeek();
+    e.preventDefault();$("#elapsed").click();return;
   }
+  const rate=state.decoded.sampleRate,frame=keyboardSourceFrame(e.key,currentSourceFrame(),sourceFrames(),2*rate);
+  if(frame===null)return;
+  e.preventDefault();seekPrecisionFrame(frame,rate);
+});
+$("#wave-detail").addEventListener("keydown",e=>{
+  if(!hasAudioSource()||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==="Enter"||e.key===" "){e.preventDefault();$("#elapsed").click();}
 });
 async function context(){
   try{if(navigator.audioSession)navigator.audioSession.type="playback";}catch{}

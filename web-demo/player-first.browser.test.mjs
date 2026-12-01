@@ -874,7 +874,7 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
         const totalFrames=Number(canvas?.getAttribute("aria-valuemax"))+1;
         if(!current||!(rate>0&&totalFrames>1))return;
         const expectedFrame=Math.round(Math.min(
-          totalFrames/rate-.01,current.sourceFrame/rate+2)*rate);
+          (totalFrames-1)/rate,current.sourceFrame/rate+2)*rate);
         window.__expectedSeekFrame=expectedFrame;
         window.__seekKeyObservation={key:event.key,target:event.target?.id||"",
           workletId:id,currentFrame:current.sourceFrame,sampleRate:rate,
@@ -1428,6 +1428,46 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     assert.equal(await page.$eval("#precision-marker-undo",el=>el.disabled),true);
     await page.click("#precision-cancel");
     await setBounds(0,last);
+    // W11: both waveform surfaces offer keyboard seek and explicit
+    // precision entry, without starting audio or editing the interval.
+    const keyboardBaseline=await audio();
+    for(const target of ["#wave","#wave-detail"]){
+      await page.focus(target);await page.keyboard.press("End");
+      await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")===
+        document.querySelector("#wave-detail").getAttribute("aria-valuemax"));
+      await page.keyboard.press("Home");
+      await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="0");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#source-precision[open]");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#source-precision[open]",{hidden:true});
+      await page.focus(target);await page.keyboard.press("Space");
+      await page.waitForSelector("#source-precision[open]");
+      await page.click("#precision-cancel");
+    }
+    assert.equal((await audio()).starts,keyboardBaseline.starts,"keyboard waveform navigation cannot autoplay");
+    assert.deepEqual(await bounds(),[0,last]);
+    await goFrame(30000);
+    await page.focus("#player-marker-toggle");
+    await page.keyboard.press("Space");
+    await openMarkers();assert.deepEqual(await markerValues(),[12000,24001,24002,30000]);
+    await page.click("#precision-cancel");
+    // Cancel a real touch before the hold timeout, and a mouse moved
+    // out of the target. Neither may toggle nor clear existing marks.
+    const canceledMark=await point("#player-marker-toggle",.5,45);
+    await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[canceledMark]});
+    await touch.send("Input.dispatchTouchEvent",{type:"touchCancel",touchPoints:[]});
+    await new Promise(resolve=>setTimeout(resolve,600));
+    assert.equal(await page.$eval("#player-marker-toggle",el=>el.dataset.markCount),"4");
+    await page.mouse.move(canceledMark.x,canceledMark.y);await page.mouse.down();
+    await page.mouse.move(canceledMark.x,canceledMark.y-50,{steps:3});
+    await new Promise(resolve=>setTimeout(resolve,600));await page.mouse.up();
+    assert.equal(await page.$eval("#player-marker-toggle",el=>el.dataset.markCount),"4");
+    await openMarkers();await page.click("#precision-marker-clear");
+    await openMarkers();assert.deepEqual(await markerValues(),[]);
+    await page.click("#precision-marker-undo");
+    await openMarkers();assert.deepEqual(await markerValues(),[12000,24001,24002,30000]);
+    await page.click("#precision-cancel");
     // A real dragged touch, as opposed to a stationary tap, must still
     // initiate the actual granular PCM output path. This does not change
     // the saved speed/pitch and allows normal DJ-style release kinetics.

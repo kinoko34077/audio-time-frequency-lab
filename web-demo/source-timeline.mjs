@@ -41,6 +41,15 @@ export function parseSourceFrameInput(raw,{unit,sourceRate,min=0,max}){
   return value;
 }
 
+// Both waveform surfaces navigate the same integer source coordinates.
+export function keyboardSourceFrame(key,position,sourceFrames,step){
+  if(!frame(sourceFrames)||sourceFrames<1||!finite(position)||!finite(step)||step<=0)return null;
+  if(key==="Home")return 0;
+  if(key==="End")return sourceFrames-1;
+  const direction=key==="ArrowLeft"||key==="ArrowDown"?-1:
+    key==="ArrowRight"||key==="ArrowUp"?1:0;
+  return direction?clamp(Math.round(position)+direction*Math.max(1,Math.round(step)),0,sourceFrames-1):null;
+}
 export function validatePlaybackSpeed(s){
   if(!finite(s)||s<-SPEED_LIMIT||s>SPEED_LIMIT)
     throw RangeError("speed must be finite and within -8..8");

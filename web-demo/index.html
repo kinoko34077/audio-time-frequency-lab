@@ -108,7 +108,7 @@
               <output id="wave-zoom-label" aria-live="off">—</output>
               <button type="button" id="wave-zoom-in" aria-label="波形を拡大">＋</button>
             </div>
-            <canvas id="wave-detail" tabindex="0" role="slider" aria-label="中央の再生ヘッドに対して波形を左右へ動かす。ピンチまたは＋−でズーム。A/Bマーカーをドラッグして区間指定" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
+            <canvas id="wave-detail" tabindex="0" role="slider" aria-label="詳細波形の再生位置。矢印で移動、Home/Endで両端、Enterで精密指定。ピンチまたは＋−でズーム。A/Bをドラッグして区間指定" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
             <div class="wave-detail-ruler" aria-hidden="true" hidden>
               <span data-ruler-tick="0"></span><span data-ruler-tick="1"></span>
               <span data-ruler-tick="2"></span><span data-ruler-tick="3"></span>
@@ -119,9 +119,9 @@
             <span class="wave-center-head" aria-hidden="true"></span>
             <span id="wave-a-marker" class="wave-marker wave-marker-a" aria-hidden="true" hidden>A</span>
             <span id="wave-b-marker" class="wave-marker wave-marker-b" aria-hidden="true" hidden>B</span>
-            <div class="transport"><button type="button" id="elapsed" title="再生位置・A/B・目印を精密指定" aria-haspopup="dialog" aria-controls="source-precision" disabled>0:00.0</button><span id="wave-hint" class="sr-only">波形を押して移動</span></div>
+            <div class="transport"><button type="button" id="elapsed" aria-label="位置・区間・目印を精密指定：0:00.0" title="再生位置・A/B・目印を精密指定" aria-haspopup="dialog" aria-controls="source-precision" disabled>0:00.0</button><span id="wave-hint" class="sr-only">波形を押して移動</span></div>
           </div>
-          <div class="wave-wrap"><div class="wave-overview-plane"><canvas id="wave" role="button" tabindex="0" aria-label="全体波形をタップして位置を移動"></canvas><div id="wave-overview-selection" class="wave-overview-selection" aria-hidden="true"></div><div id="wave-overview-viewport" class="wave-overview-viewport" aria-hidden="true" hidden></div><div id="playhead" class="playhead"></div></div><div class="overview-time-bounds"><span id="overview-start" aria-label="音源開始時刻">0:00.0</span><span id="duration" aria-label="音源終了時刻">0:00.0</span></div></div>
+          <div class="wave-wrap"><div class="wave-overview-plane"><canvas id="wave" role="slider" tabindex="0" aria-label="全体波形の再生位置。矢印で2秒移動、Home/Endで両端、Enterで精密指定" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas><div id="wave-overview-selection" class="wave-overview-selection" aria-hidden="true"></div><div id="wave-overview-viewport" class="wave-overview-viewport" aria-hidden="true" hidden></div><div id="playhead" class="playhead"></div></div><div class="overview-time-bounds"><span id="overview-start" aria-label="音源開始時刻">0:00.0</span><span id="duration" aria-label="音源終了時刻">0:00.0</span></div></div>
         </section>
         <div id="player-actions-slot"><div id="shared-transport">
           <div class="actions">
@@ -386,6 +386,7 @@
           <button type="button" id="precision-marker-remove">選択を削除</button>
           <button type="button" id="precision-marker-loop">前後の目印をA/Bに</button>
           <button type="button" id="precision-marker-undo">目印編集を元に戻す</button>
+          <button type="button" id="precision-marker-clear">全目印を削除</button>
         </div>
       </div>
       <label for="precision-time">時刻（分:秒 または 秒）</label>

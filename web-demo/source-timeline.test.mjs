@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createSourceTimeline,validatePlaybackSpeed,validateSpeedRailRange,
-        speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput} from "./source-timeline.mjs";
+        speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput,keyboardSourceFrame} from "./source-timeline.mjs";
 
 const make=(o={})=>createSourceTimeline({
   sourceFrames:48000,sourceSampleRate:48000,...o
@@ -248,4 +248,13 @@ test("precise source entry maps seconds and samples once, rejects invalid input"
   for(const raw of ["1.2","1e3","4800001"])
     assert.throws(()=>parse(raw,"samples"),RangeError);
   assert.throws(()=>parse("0","samples",1,4800000),RangeError);
+});
+
+test("waveform keyboard navigation clamps to real samples and ignores non-navigation keys",()=>{
+  assert.equal(keyboardSourceFrame("End",0,100,2),99);
+  assert.equal(keyboardSourceFrame("Home",99,100,2),0);
+  assert.equal(keyboardSourceFrame("ArrowRight",98,100,2),99);
+  assert.equal(keyboardSourceFrame("ArrowDown",1,100,2),0);
+  assert.equal(keyboardSourceFrame("ArrowUp",40,100,2),42);
+  assert.equal(keyboardSourceFrame("Tab",40,100,2),null);
 });
