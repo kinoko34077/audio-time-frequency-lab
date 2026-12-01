@@ -159,6 +159,7 @@ export function createPlayerWaveEditor({
     frames=source?.sourceFrames||channels?.[0]?.length||0;
     if(rulerTicks[0]?.parentElement)rulerTicks[0].parentElement.hidden=!frames;
     markerA.hidden=!frames;markerB.hidden=!frames;
+    wrap.dataset.waveformMode="peaks";
     if(overviewViewport)overviewViewport.hidden=!frames;
     markerHalfWidth=null;
     levels=channels&&frames?peakHierarchy(channels):null;
@@ -373,7 +374,13 @@ export function createPlayerWaveEditor({
               if(value>high)high=value;
             }
           }
-          detailBuckets.set(index,low===1&&high===-1?[0,0]:[low,high]);
+          const peak=low===1&&high===-1?[0,0]:[low,high];
+          // At a one-sample bin, retain channel identity from the same
+          // bounded read. The first two entries remain the aggregate peak.
+          // No parallel PCM cache, extra read or synthesized channel.
+          if(blockFrames===1)for(const channel of range.channels)
+            peak.push(channel[offset]);
+          detailBuckets.set(index,peak);
           if(index>=visibleFirstBucket&&index<visibleAfterLastBucket){
             visiblePeaksChanged=true;
             markSignalDirty("detail:"+index,bucketStart,bucketStart+length);
@@ -462,6 +469,48 @@ export function createPlayerWaveEditor({
     return {signal:signalCanvas.getContext("2d"),
       shift:signalShiftCanvas.getContext("2d")};
   }
+  // At one or more CSS pixels per sample, use the actual source samples.
+  // Lines are visual connections between discrete points, not resampled
+  // audio. Missing values break the path and cannot be replaced by peaks.
+  const sampleMode=(width,ratio)=>spanFrames<=width/ratio;
+  function drawExactSamples(context,width,height,c,ratio){
+    const first=Math.max(0,Math.floor(c-spanFrames/2)-1);
+    const last=Math.min(frames-1,Math.ceil(c+spanFrames/2)+1);
+    const buckets=source?detailLevels.get(1):null;
+    const rows=[];
+    for(let frame=first;frame<=last;frame++){
+      const peak=buckets?.get(frame);
+      const values=source?(peak&&peak.length>2?peak.slice(2):null):
+        channels?.map(channel=>channel[frame]);
+      rows.push({x:boundsToX(frame,c,width),values});
+    }
+    const count=Math.min(2,source?.channelCount??channels?.length??
+      Math.max(1,...rows.map(row=>row.values?.length??0)));
+    const dots=width/spanFrames>=4*ratio;
+    const radius=Math.max(1,1.5*ratio);
+    for(let channel=0;channel<count;channel++){
+      const color=channel===0?"#75d9c5":"#8fb8ff";
+      context.strokeStyle=color;context.lineWidth=Math.max(1,ratio);
+      context.beginPath();let connected=false;
+      for(const row of rows){
+        const value=row.values?.[channel];
+        if(!Number.isFinite(value)){connected=false;continue;}
+        const y=height/2-value*height*.40;
+        if(connected)context.lineTo(row.x,y);else context.moveTo(row.x,y);
+        connected=true;
+      }
+      context.stroke();
+      if(!dots)continue;
+      context.fillStyle=color;context.beginPath();
+      for(const row of rows){
+        const value=row.values?.[channel];
+        if(!Number.isFinite(value))continue;
+        const y=height/2-value*height*.40;
+        context.moveTo(row.x+radius,y);context.arc(row.x,y,radius,0,2*Math.PI);
+      }
+      context.fill();
+    }
+  }
   function drawSignal(context,width,height,c,ratio,clipStart=0,clipEnd=width){
     const fromX=clamp(Math.floor(clipStart),0,width);
     const toX=clamp(Math.ceil(clipEnd),fromX,width);
@@ -469,6 +518,10 @@ export function createPlayerWaveEditor({
     context.save();
     context.beginPath();context.rect(fromX,0,toX-fromX,height);context.clip();
     context.clearRect(fromX,0,toX-fromX,height);
+    if(sampleMode(width,ratio)){
+      drawExactSamples(context,width,height,c,ratio);
+      context.restore();return;
+    }
     const start=c-spanFrames/2,samplesPerPixel=spanFrames/width;
     const level=levels&&samplesPerPixel>=256?
       levels.slice().reverse().find(x=>x.block<=samplesPerPixel*1.6)||levels[0]:null;
@@ -504,7 +557,10 @@ export function createPlayerWaveEditor({
     // Resampling the immediately previous raster on every zoom-out frame
     // compounds interpolation blur, even when the cached PCM grid is valid.
     // Keep whole-pixel shifts below for unchanged-span playback only.
-    if(baseChanged||spanChanged||dimensionsChanged||!Number.isFinite(signalFrame)){
+    if(baseChanged||spanChanged||dimensionsChanged||!Number.isFinite(signalFrame)||
+       (sampleMode(width,ratio)&&(positionChanged||signalDirtyRanges.size))){
+      // Sample connections depend on their neighbors; a bounded exact
+      // sample view is cheap to redraw and must never leave stale lines.
       drawSignal(signal,width,height,c,ratio);
       signalFrame=c;signalWidth=width;signalHeight=height;
       signalSpan=spanFrames;signalNeedsFullPaint=false;signalDirtyRanges.clear();
@@ -690,7 +746,13 @@ export function createPlayerWaveEditor({
       overviewViewport.style.width=100*(end-start)/frames+"%";
       overviewViewport.hidden=false;
     }
-    zoomLabel.textContent=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":"ms "+Math.round(spanFrames/rate*1000);
+    const mode=sampleMode(canvas.width,Math.min(devicePixelRatio||1,2))?"samples":"peaks";
+    if(wrap.dataset.waveformMode!==mode)wrap.dataset.waveformMode=mode;
+    const channelMode=(source?.channelCount??channels?.length??1)>1?"stereo":"mono";
+    if(wrap.dataset.waveformChannels!==channelMode)wrap.dataset.waveformChannels=channelMode;
+    zoomLabel.textContent=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":
+      spanFrames/rate>=.001?"ms "+Math.round(spanFrames/rate*1000):
+      Number(spanFrames.toFixed(2))+" smp";
     canvas.setAttribute("aria-valuemax",String(Math.max(0,frames-1)));
     canvas.setAttribute("aria-valuenow",String(c));
     canvas.setAttribute("aria-valuetext",formatSourceTime(c/rate,2));
