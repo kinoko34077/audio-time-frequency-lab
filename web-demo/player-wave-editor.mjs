@@ -61,7 +61,7 @@ function peakHierarchy(channels){
   return levels;
 }
 export function createPlayerWaveEditor({
-  canvas,wrap,overviewSelection,markerA,markerB,zoomIn,zoomOut,zoomLabel,
+  canvas,wrap,overviewSelection,overviewViewport=null,markerA,markerB,zoomIn,zoomOut,zoomLabel,
   rulerTicks=[],getMarkers=()=>[],getPosition,onPosition,onStart,onAB,onScrubState,
   onScrubMotion=()=>{},onHoverFrame=()=>false,onHoverEnd=()=>{},
   continuousRefresh=false
@@ -159,6 +159,7 @@ export function createPlayerWaveEditor({
     frames=source?.sourceFrames||channels?.[0]?.length||0;
     if(rulerTicks[0]?.parentElement)rulerTicks[0].parentElement.hidden=!frames;
     markerA.hidden=!frames;markerB.hidden=!frames;
+    if(overviewViewport)overviewViewport.hidden=!frames;
     markerHalfWidth=null;
     levels=channels&&frames?peakHierarchy(channels):null;
     spanFrames=Math.max(2,Math.min(frames,rate*12));
@@ -435,17 +436,14 @@ export function createPlayerWaveEditor({
       }
     });
   }
-  function zoom(factor,pivotX=.5){
+  function zoom(factor){
     if(!frames)return false;
-    const c=center(),anchor=c+(pivotX-.5)*spanFrames;
     const next=clamp(spanFrames*factor,2,Math.max(2,frames));
     if(next===spanFrames)return false;
     if(hover){hover=null;onHoverEnd(false);}
+    // All zoom-only actions change magnification around the fixed head,
+    // never the source position. Moving a pinch midpoint remains a scrub.
     spanFrames=next;
-    const relocated=clamp(anchor-(pivotX-.5)*next,0,frames-1);
-    // Zoom centered on the fixed head is a VISUAL change, not a seek.
-    // Avoid resetting active grain synthesis / legacy audio transport.
-    if(Math.abs(relocated-c)>=.5)onPosition(relocated/rate,{start:false});
     lastFrame=NaN;refresh(true);
     return true;
   }
@@ -683,6 +681,15 @@ export function createPlayerWaveEditor({
     const overview=overviewSelection;
     overview.style.left=100*a/frames+"%";
     overview.style.width=100*(b-a)/frames+"%";
+    if(overviewViewport){
+      // Use the actual rendered detail center when subpixel raster updates
+      // are coalesced. Clip only to the source; no minimum-width distortion.
+      const start=clamp(lastFrame-spanFrames/2,0,frames);
+      const end=clamp(lastFrame+spanFrames/2,0,frames);
+      overviewViewport.style.left=100*start/frames+"%";
+      overviewViewport.style.width=100*(end-start)/frames+"%";
+      overviewViewport.hidden=false;
+    }
     zoomLabel.textContent=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":"ms "+Math.round(spanFrames/rate*1000);
     canvas.setAttribute("aria-valuemax",String(Math.max(0,frames-1)));
     canvas.setAttribute("aria-valuenow",String(c));
@@ -881,7 +888,7 @@ export function createPlayerWaveEditor({
     if(hover){hover=null;onHoverEnd(false);}
     e.preventDefault();onScrubMotion(0,"cancel");
     if(e.ctrlKey||e.metaKey){
-      zoom(Math.exp(e.deltaY*.004),pos(e)/canvas.clientWidth);
+      zoom(Math.exp(e.deltaY*.004));
     }else{
       onPosition(clamp(center()+e.deltaY*spanFrames/canvas.clientWidth,0,frames-1)/rate,{start:false});
       refresh(true);
