@@ -502,7 +502,7 @@ function refreshAB(){
   if(workerPlayback)
     $("#player-loop-hint").textContent=
       "研究WorkerのA/Bは安全な区間境界で反映します。";
-  detailWaveEditor?.refresh(true);
+  paintPlayhead(true);
 }
 function syncLoopToPlayer(player=state.player){
   if((!player?.pcmBridge&&!player?.labStream)||player.initializing)return;
@@ -634,10 +634,9 @@ function toggleMarkerAtCurrentFrame(frame=currentSourceFrame()){
   if(!hasAudioSource())return;
   loopMarkers=toggleSourceMarker(loopMarkers,frame);
   refreshAB();
-  detailWaveEditor?.refresh(true);
 }
 function clearLoopMarkers(){
-  loopMarkers=[];refreshAB();detailWaveEditor?.refresh(true);
+  loopMarkers=[];refreshAB();
 }
 function resetFullTrackLoop(){
   if(!hasAudioSource())return;
@@ -1130,13 +1129,23 @@ function displayPlayPosition(){
   });
   return Number.isFinite(sample)?sample/state.decoded.sampleRate:playPosition();
 }
-function refreshPlayhead(){
-  const seconds=displayPlayPosition();
+function paintPlayhead(force=false){
+  // Read the display clock once. Intent/receipt/transport remain owned by
+  // playPosition, displayPlayPosition and the existing seek queues.
+  const seconds=displayPlayPosition(),length=duration();
   $("#elapsed").textContent=fmtTime(seconds);
-  $("#duration").textContent=fmtTime(duration());
-  $("#playhead").style.left=(duration()?clamp(seconds/duration(),0,1)*100:0)+"%";
-  detailWaveEditor?.refresh();
-  state.raf=requestAnimationFrame(refreshPlayhead);
+  $("#duration").textContent=fmtTime(length);
+  $("#playhead").style.left=(length?clamp(seconds/length,0,1)*100:0)+"%";
+  detailWaveEditor?.refresh(force,seconds);
+}
+function refreshPlayhead(){
+  // Bootstrap and legacy Worker startup may both request the same loop.
+  // Exactly one pending frame owns the next periodic display update.
+  if(state.raf)return;
+  paintPlayhead();
+  state.raf=requestAnimationFrame(()=>{
+    state.raf=0;refreshPlayhead();
+  });
 }
 function waveHoverEnd(owner,restore=true){
   if(hoverWave?.owner!==owner)return;
@@ -1215,9 +1224,7 @@ function playheadFromPointer(e,startIfStopped=true,scrub=false){
   refreshStatusSeek();
 }
 function refreshStatusSeek(){
-  $("#elapsed").textContent=fmtTime(state.seek);
-  $("#playhead").style.left=(duration()?100*state.seek/duration():0)+"%";
-  detailWaveEditor?.refresh(true);
+  paintPlayhead(true);
 }
 // The WHOLE-TRACK overview and detailed fixed-playhead editor must share the
 // same atomic scratch behavior; before #66 this overview still called seek()
@@ -2590,7 +2597,7 @@ controls.stop.addEventListener("click",()=>{
   void stop();
 });
 window.addEventListener("resize",()=>{
-  drawCurve();drawAudio();detailWaveEditor?.refresh(true);
+  drawCurve();drawAudio();paintPlayhead(true);
   const source=state.source;
   // Resize only redraws the existing source grid. A completed partial
   // build may retry missing bins, without discarding any successful peak.

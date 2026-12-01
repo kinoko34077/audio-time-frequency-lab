@@ -77,6 +77,7 @@ export function createPlayerWaveEditor({
   let signalWidth=0,signalHeight=0,signalSpan=NaN;
   let signalNeedsFullPaint=true;
   const signalDirtyRanges=new Map();
+  const rulerLabelWidths=[];
   let rate=48000,levels=null,frames=0,spanFrames=rate*8;
   let lastFrame=NaN,lastSpan=NaN,lastWidth=0,lastHeight=0;
   const pointers=new Map();
@@ -124,7 +125,7 @@ export function createPlayerWaveEditor({
       onScrubMotion(releaseScrubSpeed(gesture.velocity??0,elapsed),"release");
     }else onScrubMotion(0,"cancel");
   }
-  const center=()=>clamp(Math.round(getPosition()*rate),0,Math.max(0,frames-1));
+  const center=(seconds=getPosition())=>clamp(Math.round(seconds*rate),0,Math.max(0,frames-1));
   function markSignalDirty(key,start,end){
     if(Number.isFinite(start)&&Number.isFinite(end)&&end>start)
       signalDirtyRanges.set(key,[start,end]);
@@ -548,9 +549,11 @@ export function createPlayerWaveEditor({
     }
     return true;
   }
-  function refresh(force=false){
+  function refresh(force=false,displaySeconds){
     if(!frames||!canvas.isConnected||!canvas.clientWidth)return;
-    const c=center(),w=canvas.clientWidth,h=canvas.clientHeight;
+    // An app-owned paint passes its already sampled display clock. Local
+    // gesture/standalone refreshes still use the existing position getter.
+    const c=center(displaySeconds),w=canvas.clientWidth,h=canvas.clientHeight;
     // Already invoked once per browser RAF by app.mjs. The former 32ms
     // throttle added an avoidable 30Hz stair-step to a 60Hz playhead.
     // A subpixel source movement does not alter the visible waveform; still
@@ -623,13 +626,34 @@ export function createPlayerWaveEditor({
       context.strokeStyle="#507075";context.lineWidth=ratio;
       const capacity=Math.max(2,Math.min(rulerTicks.length||5,Math.floor(w/76)+1));
       const ticks=sourceRulerTicks(c,spanFrames,frames,rate,capacity);
+      // Position marks stay on the time grid. Only the *label* may be
+      // suppressed, based on actual text width; never shift its anchor.
+      const measureLabels=[];
       for(const [index,tick] of rulerTicks.entries()){
-        const value=ticks[index];tick.hidden=!value;
-        tick.textContent=value?.label||"";
+        const value=ticks[index],label=value?.label||"";
+        if(tick.hidden!==!value)tick.hidden=!value;
+        if(tick.textContent!==label){
+          tick.textContent=label;rulerLabelWidths[index]=undefined;
+        }
         if(!value){tick.removeAttribute("data-source-frame");continue;}
         tick.dataset.sourceFrame=String(value.frame);
         tick.style.left=100*value.fraction+"%";
-        // One fixed label anchor; the ruler clips the viewport edges.
+        if(dimensionsChanged||rulerLabelWidths[index]===undefined)
+          measureLabels.push(index);
+      }
+      // Batch DOM measurements before visibility writes. At constant zoom
+      // and text, ordinary playback doesn't remeasure every label.
+      for(const index of measureLabels)
+        rulerLabelWidths[index]=rulerTicks[index].getBoundingClientRect().width;
+      let previousRight=-Infinity;
+      for(const [index,tick] of rulerTicks.entries()){
+        const value=ticks[index];
+        if(!value)continue;
+        const half=rulerLabelWidths[index]/2;
+        const left=value.fraction*w-half,right=value.fraction*w+half;
+        const visible=left>=0&&right<=w&&left>=previousRight+4;
+        tick.style.visibility=visible?"visible":"hidden";
+        if(visible)previousRight=right;
       }
       for(const tick of ticks){
         const x=boundsToX(tick.frame,c,width);

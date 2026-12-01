@@ -128,6 +128,14 @@ async function layoutEvidence(page,tag){
             return Math.round(Math.abs(actual-expected)*100)/100;
           });
       })(),
+      rulerLabelFit:(()=>{
+        const canvas=document.querySelector("#wave-detail").getBoundingClientRect();
+        const labels=[...document.querySelectorAll(".wave-detail-ruler [data-ruler-tick]:not([hidden])")]
+          .filter(e=>getComputedStyle(e).visibility==="visible")
+          .map(e=>e.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
+        return {count:labels.length,inside:labels.every(r=>r.left>=canvas.left-1&&r.right<=canvas.right+1),
+          disjoint:labels.every((r,i)=>i===0||r.left>=labels[i-1].right+3)};
+      })(),
       markerBelowRuler:(()=>{
         const ruler=document.querySelector(".wave-detail-ruler").getBoundingClientRect();
         const marker=[...document.querySelectorAll(".wave-marker")]
@@ -142,6 +150,16 @@ async function layoutEvidence(page,tag){
         return document.querySelector("#elapsed").closest(".wave-detail-wrap")&&
           !document.querySelector("#duration").closest(".wave-detail-wrap")&&
           clock.top>=waveform.top+waveform.height*.72&&clock.bottom<=waveform.bottom;
+      })(),
+      displayProjection:(()=>{
+        const head=parseFloat(document.querySelector("#playhead").style.left);
+        const wave=document.querySelector("#wave-detail");
+        const frame=Number(wave.getAttribute("aria-valuenow"));
+        const max=Number(wave.getAttribute("aria-valuemax"));
+        const read=selector=>{const [minutes,seconds]=document.querySelector(selector).textContent.split(":").map(Number);return minutes*60+seconds;};
+        const length=read("#duration"),elapsed=read("#elapsed");
+        return {frameError:Math.abs(frame-Math.min(max,Math.round((max+1)*head/100))),
+          timeError:Math.abs(elapsed-length*head/100)};
       })(),
       overviewGeometry:(()=>{
         const canvas=document.querySelector("#wave").getBoundingClientRect();
@@ -290,9 +308,13 @@ async function layoutEvidence(page,tag){
   assert.ok(value.rulerCoordinateErrors.every(error=>error<=1),
     "ruler labels keep the waveform's full source-time coordinate system: "+
       JSON.stringify(value.rulerCoordinateErrors));
+  assert.ok(value.rulerLabelFit.count>0&&value.rulerLabelFit.inside&&value.rulerLabelFit.disjoint,
+    "visible ruler text is whole and non-overlapping: "+JSON.stringify(value.rulerLabelFit));
   assert.equal(value.markerBelowRuler.fits,true,
     "A/B markers begin just below the compact ruler: "+JSON.stringify(value.markerBelowRuler));
   assert.equal(value.clockAtBottom,true,"only current position belongs to the detailed waveform clock");
+  assert.ok(value.displayProjection.frameError<=1&&value.displayProjection.timeError<=.051,
+    "one display projection for detail center, elapsed and overview: "+JSON.stringify(value.displayProjection));
   assert.ok(Object.values(value.overviewGeometry).every(error=>error<=1),
     "overview canvas, actual playhead and A/B rectangle share one geometry plane: "+JSON.stringify(value.overviewGeometry));
   assert.ok(value.overviewClock.inside&&value.overviewClock.transparent&&value.overviewClock.disjoint&&
