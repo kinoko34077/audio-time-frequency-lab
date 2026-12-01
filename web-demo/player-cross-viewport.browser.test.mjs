@@ -335,18 +335,18 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           document.querySelector("#granular-speed").getBoundingClientRect().right-
           document.querySelector("#granular-pitch").getBoundingClientRect().right)<=1),true,
           "editing number widths does not push either slider to a different horizontal stop");
-        // The normal inline value opens the exact same FW wheel component.
-        // Real pointer interaction, signed 4th-place change, cancel and
+        // The existing FW wheel remains accessible from the explicit shortcut.
+        // Signed 4th-place change, cancel and
         // no-op open must preserve the existing canonical value.
         await page.$eval("#granular-speed-value",el=>el.scrollIntoView({block:"center"}));
-        await page.focus("#granular-speed-value");await page.keyboard.press("Alt+ArrowDown");
+        await page.focus("#granular-speed-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
         assert.equal(await page.$eval("#vr-wheel-overlay",el=>
           el.querySelectorAll(".vr-wheel-track").length),6);
         await page.click("[data-wheel-done]");
         assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
-        await page.focus("#granular-pitch-value");await page.keyboard.press("Alt+ArrowDown");
+        await page.focus("#granular-pitch-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         await new Promise(resolve=>setTimeout(resolve,80));
         await page.$eval('.vr-wheel-track[data-wheel-place="-4"]',el=>el.focus());
@@ -355,7 +355,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         await page.click("button[data-wheel-cancel]");
         await page.waitForFunction(()=>document.querySelector("#vr-wheel-overlay").hidden);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
-        await page.focus("#granular-pitch-value");await page.keyboard.press("Alt+ArrowDown");
+        await page.focus("#granular-pitch-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         await new Promise(resolve=>setTimeout(resolve,80));
         await page.$eval('.vr-wheel-track[data-wheel-place="-4"]',el=>el.focus());
@@ -379,7 +379,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           const p=document.querySelector("#granular-pitch-value");
           p.value="-7.123456789012";p.dispatchEvent(new Event("change",{bubbles:true}));
         });
-        await page.focus("#granular-pitch-value");await page.keyboard.press("Alt+ArrowDown");
+        await page.focus("#granular-pitch-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         const precision=await page.$eval(".vr-wheel-columns",el=>{
           const tracks=[...el.querySelectorAll(".vr-wheel-track")];
@@ -402,10 +402,12 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.equal(await page.$eval("#player-volume",el=>el.closest(".header")!==null),true);
         assert.equal(await page.$eval("#granular-speed-value",el=>el.readOnly),true);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.readOnly),true);
+        assert.equal(await page.$eval("#granular-pitch-value",el=>getComputedStyle(el).userSelect),"none");
         const pitchValue="#granular-pitch-value";
         if(profile.touch){await page.tap(pitchValue);await page.tap(pitchValue);}
         else await page.click(pitchValue,{clickCount:2});
         assert.equal(await page.$eval(pitchValue,el=>el.readOnly),false,"double activation must enter direct editing");
+        assert.equal(await page.$eval(pitchValue,el=>getComputedStyle(el).userSelect),"text");
         await page.$eval(pitchValue,el=>el.blur());
         assert.equal(await page.$eval(pitchValue,el=>el.readOnly),true);
         await page.click("#granular-pitch-value",{button:"right"});

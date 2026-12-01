@@ -501,6 +501,11 @@ for(const input of document.querySelectorAll(".inline-number input[type=number]"
     input.readOnly=false;input.focus();input.select();
   },()=>!input.readOnly);
   input.addEventListener("blur",()=>{input.readOnly=true;});
+  // In explicit edit mode native text selection and its menu belong to the
+  // editor, not the shared parameter menu. The normal value stays selectable
+  // only after activation. Capture before the existing menu target handlers.
+  for(const eventType of ["pointerdown","contextmenu"])
+    input.addEventListener(eventType,event=>{if(!input.readOnly)event.stopImmediatePropagation();},true);
   input.addEventListener("keydown",event=>{
     if(!event.defaultPrevented&&!input.readOnly&&event.key==="Enter"){event.preventDefault();input.blur();}
   });
@@ -3198,7 +3203,7 @@ const labShortValue=$("#lab-short-value"),labLongValue=$("#lab-long-value"),
   labWindowsValue=$("#lab-windows-value"),labPeriodValue=$("#lab-period-cycles-value");
 const syncLabInput=(input,value,disabled)=>{
   input.disabled=disabled;
-  if(document.activeElement!==input)input.value=String(value);
+  if(document.activeElement!==input||input.readOnly)input.value=String(value);
 };
 const selectedPeriodCycles=()=>2**Number(labPeriod.value);
 function labStatusText(text){labStatus.textContent=text;}
@@ -3414,7 +3419,7 @@ function liveSliderValue(){
   $("#lab-period-cycles-output").textContent=String(period)+"周期";
   for(const [field,value] of [[labShortValue,short],[labLongValue,long],
     [labWindowsValue,windows],[labPeriodValue,period]])
-    if(document.activeElement!==field)field.value=String(value);
+    if(document.activeElement!==field||field.readOnly)field.value=String(value);
 }
 [labShort,labLong,labWindows,labPeriod].forEach(node=>node.addEventListener("input",liveSliderValue));
 [labShort,labLong,labWindows,labPeriod].forEach(node=>mountRangeStepButtons(node));

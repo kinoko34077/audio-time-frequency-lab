@@ -86,8 +86,9 @@ export function createPlayerWaveEditor({
     if(wrap.dataset.waveformAvailability===value)return;
     wrap.dataset.waveformAvailability=value;
     canvas.setAttribute("aria-busy",String(value==="loading"));
-    if(availabilityStatus)availabilityStatus.textContent=value==="loading"?"波形読込中":
-      value==="unavailable"?"波形未取得":"";
+    // Routine range loads are expected during every scroll/zoom. Retain
+    // aria-busy and raster availability without repeating a status notice.
+    if(availabilityStatus)availabilityStatus.textContent=value==="unavailable"?"波形未取得":"";
   }
   let rate=48000,levels=null,frames=0,spanFrames=rate*8;
   let lastFrame=NaN,lastSpan=NaN,lastWidth=0,lastHeight=0;
