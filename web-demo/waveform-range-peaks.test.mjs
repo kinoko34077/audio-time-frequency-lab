@@ -151,3 +151,19 @@ test("canceled overview can resume the same reader without rereading completed b
   assert.deepEqual(updates,[[0,2]]);
   assert.equal(overviewNeedsResample(source),false);
 });
+
+test("opt-in shared availability drawing marks absent bins without fabricating zero signal",()=>{
+  const moves=[],segments=[],bands=[];
+  const ctx={clearRect(){},beginPath(){},stroke(){},moveTo(x,y){moves.push([x,y]);},
+    lineTo(x,y){segments.push([x,y]);},fillRect(...args){bands.push(args);}};
+  const canvas={width:0,height:0,dataset:{},getBoundingClientRect:()=>({width:4}),getContext:()=>ctx};
+  const peaks=[[-.5,.5],null,[0,0],[.25,.75]],source={overviewPeaks:peaks,overviewBinCount:4};
+  drawOverviewPeaks(canvas,peaks,{ratio:1,cssHeight:8,minWidth:1,source,distinguishUnavailable:true});
+  assert.deepEqual(bands,[[1,5,1,3]],"missing bin occupies only its actual source coordinate");
+  assert.deepEqual(moves,[[0,2],[2,4],[3,1]]);
+  assert.deepEqual(segments,[[0,6],[2,5],[3,3]],"known zero has a visible stroke, not missing data");
+  bands.length=0;moves.length=0;segments.length=0;
+  drawOverviewPeaks(canvas,[],{ratio:1,cssHeight:8,minWidth:1,source,distinguishUnavailable:true});
+  assert.deepEqual(bands,[[0,5,4,3]]);
+  assert.deepEqual(moves,[]);assert.deepEqual(segments,[]);
+});
