@@ -173,6 +173,18 @@ async function layoutEvidence(page,tag){
           selectionError:Math.max(Math.abs(sb.left-(canvas.left+canvas.width*left/100)),Math.abs(sb.width-canvas.width*width/100)),
           headTopError:Math.abs(hb.top-canvas.top),headBottomError:Math.abs(hb.bottom-canvas.bottom)};
       })(),
+      viewportGeometry:(()=>{
+        const canvas=document.querySelector("#wave").getBoundingClientRect();
+        const detail=document.querySelector("#wave-detail");
+        const node=document.querySelector("#wave-overview-viewport"),r=node.getBoundingClientRect();
+        const center=Number(detail.getAttribute("aria-valuenow")),span=Number(detail.dataset.spanFrames);
+        const frames=Number(detail.getAttribute("aria-valuemax"))+1;
+        const lo=Math.max(0,center-span/2),hi=Math.min(frames,center+span/2);
+        return {visible:!node.hidden,transparent:getComputedStyle(node).pointerEvents==="none",
+          leftError:Math.abs(r.left-canvas.left-canvas.width*lo/frames),
+          rightError:Math.abs(r.right-canvas.left-canvas.width*hi/frames),
+          topError:Math.abs(r.top-canvas.top),bottomError:Math.abs(r.bottom-canvas.bottom)};
+      })(),
       overviewClock:(()=>{
         const wrap=document.querySelector(".wave-wrap").getBoundingClientRect();
         const bounds=document.querySelector(".overview-time-bounds");
@@ -317,6 +329,9 @@ async function layoutEvidence(page,tag){
     "one display projection for detail center, elapsed and overview: "+JSON.stringify(value.displayProjection));
   assert.ok(Object.values(value.overviewGeometry).every(error=>error<=1),
     "overview canvas, actual playhead and A/B rectangle share one geometry plane: "+JSON.stringify(value.overviewGeometry));
+  const {visible,transparent,...viewportErrors}=value.viewportGeometry;
+  assert.ok(visible&&transparent&&Object.values(viewportErrors).every(error=>error<=1.5),
+    "overview detail viewport is independent, clipped to source and aligned: "+JSON.stringify(value.viewportGeometry));
   assert.ok(value.overviewClock.inside&&value.overviewClock.transparent&&value.overviewClock.disjoint&&
     value.overviewClock.start==="0:00.0",
     "full-source start/end stay inside the overview without intercepting seeks: "+JSON.stringify(value.overviewClock));
@@ -622,6 +637,46 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     assert.notEqual(afterSeekZoom.elapsed,sourceBounds.elapsed);
     await mobile.keyboard.press("Home");
     console.log("U12_OVERVIEW_BOUNDS "+JSON.stringify({before:sourceBounds,after:afterSeekZoom}));
+    // W7: a noncentral Ctrl-wheel event changes magnification only.
+    // Check actual overlay bounds as well as the unchanged A/B rectangle.
+    const viewportEvidence=await mobile.evaluate(()=>{
+      const detail=document.querySelector("#wave-detail"),overview=document.querySelector("#wave"),
+        region=document.querySelector("#wave-overview-viewport"),ab=document.querySelector("#wave-overview-selection");
+      const read=()=>{
+        const c=overview.getBoundingClientRect(),v=region.getBoundingClientRect(),a=ab.getBoundingClientRect();
+        return {frame:Number(detail.getAttribute("aria-valuenow")),span:Number(detail.dataset.spanFrames),
+          frames:Number(detail.getAttribute("aria-valuemax"))+1,left:(v.left-c.left)/c.width,
+          right:(v.right-c.left)/c.width,abLeft:a.left,abWidth:a.width,
+          head:document.querySelector("#playhead").style.left};
+      };
+      const before=read(),rect=detail.getBoundingClientRect();
+      detail.dispatchEvent(new WheelEvent("wheel",{deltaY:-180,ctrlKey:true,
+        clientX:rect.left+rect.width*.85,clientY:rect.top+rect.height*.5,bubbles:true,cancelable:true}));
+      const after=read();
+      return {before,after};
+    });
+    const {before:vpBefore,after:vpAfter}=viewportEvidence;
+    assert.equal(vpAfter.frame,vpBefore.frame,"off-center zoom must not seek");
+    assert.equal(vpAfter.head,vpBefore.head,"zoom must not move overview playhead");
+    assert.equal(vpAfter.abLeft,vpBefore.abLeft);assert.equal(vpAfter.abWidth,vpBefore.abWidth);
+    assert.ok(vpAfter.span<vpBefore.span);
+    assert.ok(Math.abs(vpAfter.left)<.005&&Math.abs(vpAfter.right-vpAfter.span/2/vpAfter.frames)<.005,
+      "start-edge viewport is clipped, not shifted: "+JSON.stringify(viewportEvidence));
+    await mobile.focus("#wave-detail");
+    await mobile.keyboard.press("End");
+    await mobile.waitForFunction(()=>{
+      const c=document.querySelector("#wave-detail");return c.getAttribute("aria-valuenow")===c.getAttribute("aria-valuemax");
+    });
+    const endViewport=await mobile.evaluate(()=>{
+      const c=document.querySelector("#wave").getBoundingClientRect(),v=document.querySelector("#wave-overview-viewport").getBoundingClientRect();
+      const d=document.querySelector("#wave-detail"),n=Number(d.getAttribute("aria-valuemax"))+1,span=Number(d.dataset.spanFrames);
+      return {rightError:Math.abs(v.right-c.right),leftError:Math.abs(v.left-c.left-c.width*Math.max(0,n-1-span/2)/n)};
+    });
+    assert.ok(Object.values(endViewport).every(error=>error<=1.5),JSON.stringify(endViewport));
+    await mobile.keyboard.press("Home");
+    // Restore the previous zoom for the later independent layout evidence.
+    await mobile.keyboard.press("-");
+    console.log("W7_OVERVIEW_VIEWPORT "+JSON.stringify({viewportEvidence,endViewport}));
     assert.equal(Math.round(mobileLayout.viewport/mobileLayout.viewportHeight*1000)/1000,.461,
       "mobile browser viewport matches the supplied 591:1280 screenshot ratio");
     assert.deepEqual(mobileLayout.safeAreaPadding,{top:"50px",bottom:"28px"},
