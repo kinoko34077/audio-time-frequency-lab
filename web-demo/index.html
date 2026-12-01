@@ -117,7 +117,7 @@
             <span class="wave-center-head" aria-hidden="true"></span>
             <span id="wave-a-marker" class="wave-marker wave-marker-a" aria-hidden="true" hidden>A</span>
             <span id="wave-b-marker" class="wave-marker wave-marker-b" aria-hidden="true" hidden>B</span>
-            <div class="transport"><span id="elapsed" aria-label="現在の再生位置">0:00.0</span><span id="wave-hint" class="sr-only">波形を押して移動</span></div>
+            <div class="transport"><button type="button" id="elapsed" title="再生位置・A/Bを精密指定" aria-haspopup="dialog" aria-controls="source-precision" disabled>0:00.0</button><span id="wave-hint" class="sr-only">波形を押して移動</span></div>
           </div>
           <div class="wave-wrap"><div class="wave-overview-plane"><canvas id="wave" role="button" tabindex="0" aria-label="全体波形をタップして位置を移動"></canvas><div id="wave-overview-selection" class="wave-overview-selection" aria-hidden="true"></div><div id="playhead" class="playhead"></div></div><div class="overview-time-bounds"><span id="overview-start" aria-label="音源開始時刻">0:00.0</span><span id="duration" aria-label="音源終了時刻">0:00.0</span></div></div>
         </section>
@@ -364,6 +364,28 @@
   <button type="button" id="runtime-hud-restore" hidden aria-label="音声処理状態を再表示">状態 <span id="runtime-hud-brief">停止中</span></button>
 </aside>
 
+<dialog id="source-precision" aria-labelledby="precision-title">
+  <form id="precision-form" novalidate>
+    <div class="settings-head"><h2 id="precision-title">位置・区間の精密指定</h2></div>
+    <div class="settings-body">
+      <label for="precision-target">操作対象</label>
+      <select id="precision-target">
+        <option value="seek">再生位置</option><option value="a">A（開始）</option>
+        <option value="b">B（終了）</option><option value="shift">区間全体（長さを維持）</option>
+      </select>
+      <label for="precision-time">時刻（分:秒 または 秒）</label>
+      <input id="precision-time" type="text" inputmode="decimal" autocomplete="off">
+      <label for="precision-sample">サンプル番号</label>
+      <div class="precision-step">
+        <button type="button" id="precision-minus" aria-label="1サンプル戻す">−1</button>
+        <input id="precision-sample" type="number" inputmode="numeric" step="1">
+        <button type="button" id="precision-plus" aria-label="1サンプル進める">+1</button>
+      </div>
+      <p id="precision-info" class="setting-help" role="status"></p>
+    </div>
+    <div class="settings-foot"><button type="button" id="precision-cancel">取消</button><button type="submit" id="precision-apply" class="primary">適用</button></div>
+  </form>
+</dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <div class="settings-head"><div><h2 id="settings-title">処理設定</h2></div><button id="settings-close" type="button" aria-label="設定を閉じる">×</button></div>
   <div id="model-settings-host"></div>
