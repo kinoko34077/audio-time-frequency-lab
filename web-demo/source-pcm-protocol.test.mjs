@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createSourcePCMRenderer} from "./source-pcm-renderer.mjs";
+import {createSourcePCMRenderer,chooseSourceWindowStart} from "./source-pcm-renderer.mjs";
 import {createGranularTimePitch} from "./source-granular.mjs";
 import {createSpectralTimePitch} from "./source-spectral.mjs";
 
@@ -247,4 +247,57 @@ test("render progress publishes the actual signed source speed and A/B bounds fo
   assert.equal(progress.revision,p.renderer.timeline.state.revision);
   assert.equal(progress.outputTime,null,
     "non-browser Worklet harness has no real audio clock and must not invent it");
+});
+
+test("cold PV loop jump prefetches after ACK before the next periodic poll",()=>{
+  // Match the progressive browser case: two aligned 8192-frame endpoints,
+  // no pre-existing playback window at A, and a controlled 5-quantum refill.
+  // A=48000 leaves only 1152 frames in its aligned endpoint window.
+  const sourceFrames=960000;
+  const pcm=(start,count)=>Float32Array.from({length:count},(_,i)=>
+    .25*Math.sin(2*Math.PI*440*(start+i)/48000));
+  for(const phase of [0,1,7]){
+    const {p,messages}=processor({
+      sourceFrames,sourceSampleRate:48000,channelCount:1,
+      startFrame:200000,speed:1,processingMode:"pv"
+    });
+    const send=data=>p.port.onmessage({data});
+    const step=()=>p.process([],[[new Float32Array(128)]]);
+    const initial=chooseSourceWindowStart(200000,sourceFrames,65536,1);
+    send({type:"window",start:initial,channels:[pcm(initial,65536)],requestId:1});
+    send({type:"command",op:"play",requestId:2});
+    for(let i=0;i<16+phase;i++)step();
+    const offset=messages.length;
+    send({type:"loop-config",op:"configuration",a:48000,b:96000,enabled:true,
+      endpoints:[{start:40960,channels:[pcm(40960,8192)]},
+        {start:90112,channels:[pcm(90112,8192)]}],requestId:3});
+    let pending=null,seen=offset;
+    for(let quantum=1;quantum<=30;quantum++){
+      // Observe messages before each render, then service a single request
+      // after five quanta. The phase-zero old implementation misses 384 frames.
+      for(const m of messages.slice(seen)){
+        if(m.type==="need-window"){
+          assert.equal(pending,null,"one in-flight refill");
+          pending={...m,due:quantum+4};
+        }
+      }
+      seen=messages.length;
+      if(pending&&quantum>=pending.due){
+        const start=chooseSourceWindowStart(pending.frame,sourceFrames,65536,1);
+        send({type:"window",start,channels:[pcm(start,65536)],
+          refillId:pending.refillId,requestId:4});
+        pending=null;
+      }
+      step();
+    }
+    assert.equal(p.renderer.statistics.missingFrames,0,
+      "cold loop must not exhaust its endpoint before timely host refill");
+    const events=messages.slice(offset);
+    const ack=events.findIndex(m=>m.type==="command-accepted"&&m.requestId===3);
+    const request=events.findIndex(m=>m.type==="need-window");
+    const rendered=events.findIndex(m=>m.type==="render-applied"&&m.requestId===3);
+    assert.ok(ack>=0&&request>ack&&rendered>request,"ACK then refill then render");
+    assert.equal(events[request].frame,52096);
+    assert.equal(events.filter(m=>m.type==="error").length,0);
+  }
 });
