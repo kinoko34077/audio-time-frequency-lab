@@ -1363,8 +1363,25 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     await page.select("#precision-marker-select","12000");
     await page.click("#precision-marker-jump");
     await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="12000");
-    await openMarkers();await page.click("#precision-marker-next");
-    await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="24001");
+    // Native dialog close events can arrive after an immediate reopen.
+    // Exercise that ordering in one browser task, then use real controls.
+    await page.evaluate(()=>{
+      document.querySelector("#elapsed").click();
+      document.querySelector("#precision-cancel").click();
+      document.querySelector("#elapsed").click();
+    });
+    await page.waitForSelector("#source-precision[open]");
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    await page.select("#precision-target","marker");
+    assert.deepEqual(await markerValues(),[12000,24001,24002]);
+    const nextControl=await page.$eval("#precision-marker-next",el=>({disabled:el.disabled,
+      sample:document.querySelector("#precision-sample").value,
+      position:document.querySelector("#wave-detail").getAttribute("aria-valuenow")}));
+    assert.equal(nextControl.disabled,false,JSON.stringify(nextControl));
+    await page.click("#precision-marker-next");
+    await page.waitForSelector("#source-precision[open]",{hidden:true,timeout:3000});
+    assert.equal(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")),"24001",
+      "next marker must move one canonical position from the reopened dialog");
     await openMarkers();await page.click("#precision-marker-prev");
     await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="12000");
     await openMarkers();await page.click("#precision-marker-loop");
