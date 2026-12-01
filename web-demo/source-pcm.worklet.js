@@ -287,6 +287,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
         }
         if(m.type!=="command")return;
         const t=this.renderer.timeline;
+        const previousSpeed=t.state.speed;
         switch(m.op){
           case "play":this.running=true;break;
           case "pause":this.running=false;break;
@@ -326,13 +327,17 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             this.synth?.reset();break;
           default:throw RangeError("unknown source PCM worklet command");
         }
-        if(m.op==="seek"||m.op==="speed"||m.op==="bounds"||
-           m.op==="loop"||m.op==="pitch")
-          this.pendingRequest=null;
+        // A refill is absolute source PCM, and the window bias depends only
+        // on direction. Same-direction magnitude edits must not starve a
+        // slow decoder by invalidating each in-flight window.
+        const refillInvalidated=m.op==="seek"||m.op==="bounds"||
+          m.op==="loop"||m.op==="pitch"||
+          (m.op==="speed"&&Math.sign(previousSpeed)!==Math.sign(t.state.speed));
+        if(refillInvalidated)this.pendingRequest=null;
         const st=t.state;
         this.queueRenderReceipt(m.requestId,st);
         this.port.postMessage({type:"command-accepted",requestId:m.requestId,op:m.op,
-          sourceFrame:st.sourceFrame,revision:st.revision,
+          refillInvalidated,sourceFrame:st.sourceFrame,revision:st.revision,
           processingMode:this.processingMode,
           pitchRevision:this.synth?.state.pitchRevision??null,
           pitchSemitones:this.synth?.state.pitchSemitones??null,
