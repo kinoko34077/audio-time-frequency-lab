@@ -3,7 +3,7 @@
  * Return false from a hold callback to stop repeating at a boundary.
  */
 export function bindPressRepeat(button,{onTap,onPress=()=>{},onHoldStart=()=>true,
-  onHoldFrame,delay=220,canAct=()=>!button.disabled}){
+  onHoldFrame,delay=220,exitMargin=null,canAct=()=>!button.disabled}){
   const doc=button.ownerDocument??globalThis.document;
   const view=doc?.defaultView??globalThis;
   let pointerId=null,startTimer=0,animation=0,held=false,lastTime=0,disposed=false;
@@ -14,6 +14,7 @@ export function bindPressRepeat(button,{onTap,onPress=()=>{},onHoldStart=()=>tru
   };
   const stopGlobalTracking=()=>{
     view.removeEventListener?.("pointerup",finishPointer);
+    view.removeEventListener?.("pointermove",finishExit);
     view.removeEventListener?.("pointercancel",finishPointer);
     view.removeEventListener?.("blur",finishBlur);
     doc?.removeEventListener("visibilitychange",finishVisibility);
@@ -26,9 +27,16 @@ export function bindPressRepeat(button,{onTap,onPress=()=>{},onHoldStart=()=>tru
     if(animation)view.cancelAnimationFrame(animation);
     animation=0;stopGlobalTracking();
     if(button.hasPointerCapture?.(id))try{button.releasePointerCapture(id);}catch{}
-    if(tap)onTap();
+    if(tap)onTap(event);
   }
   function finishPointer(event){finish(event,false);}
+  function finishExit(event){
+    if(exitMargin===null||event.pointerId!==pointerId)return;
+    const r=button.getBoundingClientRect();
+    if(event.clientX<r.left-exitMargin||event.clientX>r.right+exitMargin||
+       event.clientY<r.top-exitMargin||event.clientY>r.bottom+exitMargin)
+      finish(event,false);
+  }
   function finishBlur(){finish(null,false);}
   function finishVisibility(){if(doc?.hidden)finish(null,false);}
   const repeat=time=>{
@@ -43,9 +51,10 @@ export function bindPressRepeat(button,{onTap,onPress=()=>{},onHoldStart=()=>tru
   listen(button,"pointerdown",event=>{
     if(disposed||pointerId!==null||event.button!==0||event.isPrimary===false||!canAct())return;
     pointerId=event.pointerId;held=false;
-    onPress();
+    onPress(event);
     try{button.setPointerCapture(event.pointerId);}catch{}
     view.addEventListener?.("pointerup",finishPointer);
+    if(exitMargin!==null)view.addEventListener?.("pointermove",finishExit);
     view.addEventListener?.("pointercancel",finishPointer);
     view.addEventListener?.("blur",finishBlur);
     doc?.addEventListener("visibilitychange",finishVisibility);
@@ -62,7 +71,7 @@ export function bindPressRepeat(button,{onTap,onPress=()=>{},onHoldStart=()=>tru
   listen(button,"pointercancel",event=>finish(event,false));
   listen(button,"lostpointercapture",event=>finish(event,false));
   listen(button,"click",event=>{
-    if(!disposed&&pointerId===null&&event.detail===0&&canAct())onTap();
+    if(!disposed&&pointerId===null&&event.detail===0&&canAct())onTap(event);
   });
   return Object.freeze({cancel:()=>finish(null,false),dispose(){
     if(disposed)return;disposed=true;finish(null,false);
