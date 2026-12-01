@@ -325,7 +325,7 @@ test("native Chrome experimental source-PCM AudioWorklet renders and loops witho
     assert.equal(evidence.progressiveLoop.state?.loopEnabled,true,
       evidence.progressiveLoop);
     assert.equal(evidence.progressiveLoop.state?.missingFrames,0,
-      evidence.progressiveLoop);
+      JSON.stringify(evidence.progressiveLoop));
     for(const {a,b,receipt,current} of evidence.transitions){
       assert.equal(receipt.loopStartFrame,a);
       assert.equal(receipt.loopEndFrame,b);
