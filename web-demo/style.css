@@ -864,8 +864,9 @@ body.model-lab .player-pitch-speed .lab-grid .lab-field:first-child{grid-column:
 .wave-overview-header{margin-top:7px}
 .wave-editor .wave-wrap{height:65px!important;padding:4px 6px}
 .wave-editor #wave{height:54px!important;width:100%}
-.wave-overview-selection{position:absolute;top:4px;bottom:4px;left:0;width:100%;border-left:2px solid #71e2c7;border-right:2px solid #ffcd88;background:#83ceb733;pointer-events:none;z-index:1}
-.wave-editor .playhead{top:4px;bottom:4px;z-index:2}
+.wave-overview-plane{position:relative}
+.wave-overview-selection{position:absolute;top:0;bottom:0;left:0;width:100%;box-shadow:inset 2px 0 #71e2c7,inset -2px 0 #ffcd88;background:#83ceb733;pointer-events:none;z-index:1}
+.wave-editor .playhead{top:0;bottom:0;z-index:2;transform:translateX(-50%);transition:none}
 body[data-main-tab="model"] .wave-detail-wrap{height:175px}
 body[data-main-tab="model"] .wave-editor .wave-wrap{height:51px!important}
 body[data-main-tab="model"] .wave-editor #wave{height:41px!important}
