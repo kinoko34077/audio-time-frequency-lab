@@ -761,7 +761,9 @@ for(const [id,direction] of [["#precision-minus",-1],["#precision-plus",1]])
     showPrecision();
   });
 $("#precision-cancel").addEventListener("click",()=>precisionDialog.close());
-precisionDialog.addEventListener("close",()=>{precisionDraft=null;});
+// close is dispatched asynchronously. A new modal session may already
+// be open when a prior session's close event arrives.
+precisionDialog.addEventListener("close",()=>{if(!precisionDialog.open)precisionDraft=null;});
 $("#precision-form").addEventListener("submit",event=>{
   event.preventDefault();
   const draft=precisionDraft,target=precisionTarget.value;
