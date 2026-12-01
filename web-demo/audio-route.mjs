@@ -57,6 +57,7 @@ export function createAudioOutputRouter({context,input,createMediaElement,isExte
     playing=true;
     switchAudioRoute({directRoute},context,false,{idleMediaGain:0});
     report("direct");
+    if(closed||!playing)return Promise.resolve(snapshot());
     if(!snapshot().mediaAvailable){report("direct","media-unavailable");return Promise.resolve(snapshot());}
     const attempt={element:null,destination:null,bridgeRoute:null,listeners:[],ready:null};
     current=attempt;
@@ -80,7 +81,8 @@ export function createAudioOutputRouter({context,input,createMediaElement,isExte
       for(const type of ["waiting","stalled"])listen(type,()=>switchTo(attempt,false,type));
       listen("error",()=>fail("media-error"));
       listen("pause",()=>{
-        if(isExternalPause()){
+        let external=false;try{external=!!isExternalPause();}catch{}
+        if(external){
           pause("external-pause");
           try{onExternalPause();}catch{}
         }else switchTo(attempt,false,"media-paused");
