@@ -429,13 +429,11 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
       };
       set("#player-loop-a",1000);set("#player-loop-b",3000);
     });
-    await page.evaluate(async()=>{
-      const button=document.querySelector("#player-loop-a-now");
-      button.dispatchEvent(new MouseEvent("click",{bubbles:true,button:0,detail:1}));
-      await new Promise(resolve=>setTimeout(resolve,260));
-      button.dispatchEvent(new MouseEvent("click",{bubbles:true,button:0,detail:2}));
-      button.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,button:0,detail:2}));
-    });
+    // Real mouse activation exercises the shared pointer lifecycle. Two
+    // separately pressed taps must not become an interval-shift gesture.
+    await page.click("#player-loop-a-now");
+    await new Promise(resolve=>setTimeout(resolve,260));
+    await page.click("#player-loop-a-now");
     assert.deepEqual(await page.evaluate(()=>({
       a:document.querySelector("#player-loop-a").value,
       b:document.querySelector("#player-loop-b").value

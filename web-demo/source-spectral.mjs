@@ -34,9 +34,12 @@ export function createSpectralTimePitch({
   const synth=Array.from({length:channelCount},()=>({
     re:new Float64Array(N),im:new Float64Array(N)
   }));
-  const prev=new Float64Array(half+1),phases=new Float64Array(half+1);
+  // Persistent synthesis phase belongs to each channel. Scratch arrays
+  // are reused sequentially; independent right-channel carriers must not
+  // inherit the left-channel frequency or peak map.
+  const channelPhases=Array.from({length:channelCount},()=>new Float64Array(half+1));
   const binPhase=new Float64Array(half+1);
-  const freq=new Float64Array(half+1),mags=new Float64Array(half+1);
+  const mags=new Float64Array(half+1);
   // Distinct real-time peak-locked PV backend. Coherent neighboring bins
   // preserve source-relative phases; the base spectral model stays unmodified.
   const lockedPhases=new Float64Array(half+1);
@@ -95,64 +98,61 @@ export function createSpectralTimePitch({
       }
       fft(re,im);
     }
-    // A source-relative fixed probe gives frequency even when the user holds
-    // 0×. It also avoids dividing by a near-zero (or reversed) source hop.
-    for(let i=0;i<N;i++){
-      probe.re[i]=sampleAt(0,sourceCenter+probeShift+i-center,
-        state,read,sourceFrames,missing)*win[i];
-      probe.im[i]=0;
-    }
-    fft(probe.re,probe.im);
-    for(let k=0;k<=half;k++){
-      const re=analysis[0].re[k],im=analysis[0].im[k];
-      mags[k]=Math.hypot(re,im);
-      const phase=Math.atan2(im,re);
-      const phiProbe=Math.atan2(probe.im[k],probe.re[k]);
-      const nominal=TAU*k/N;
-      // Each spectral bin keeps its real instantaneous angular frequency.
-      // phase evolution is in output time, independent of signed source speed.
-      const delta=wrapPhase(phiProbe-phase-nominal*probeShift);
-      const angular=nominal+delta/probeShift;
-      freq[k]=k===0?0:Math.max(0,Math.min(Math.PI,angular));
-      if(!initialized)phases[k]=phase;
-      else phases[k]+=freq[k]*H*ratio*srcRatio;
-      binPhase[k]=phase;
-    }
-    initialized=true;
-    if(phaseLock){
-      // Laroche-Dolson-style identity phase locking: track the real phase of
-      // each dominant analysis peak, then preserve nearby bin/peak phase
-      // relationships. Unlike regular binwise STFT this suppresses vertical
-      // phase dispersion during slowing/freeze without repeating PCM grains.
-      let maxMag=0,count=0;
-      for(let k=0;k<=half;k++)if(mags[k]>maxMag)maxMag=mags[k];
-      for(let k=1;k<half;k++){
-        if(mags[k]>=mags[k-1]&&mags[k]>=mags[k+1]&&
-           mags[k]>maxMag*.004)peaks[count++]=k;
-      }
-      if(count===0){
-        let best=0;
-        for(let k=1;k<=half;k++)if(mags[k]>mags[best])best=k;
-        peaks[count++]=best;
-      }
-      for(let k=0,j=0;k<=half;k++){
-        while(j+1<count&&
-          Math.abs(peaks[j+1]-k)<Math.abs(peaks[j]-k))j++;
-        const peak=peaks[j];
-        lockedPhases[k]=Math.abs(peak-k)<=4?
-          phases[peak]+wrapPhase(binPhase[k]-binPhase[peak]):phases[k];
-      }
-    }
     for(let ch=0;ch<channelCount;ch++){
+      const input=analysis[ch],phases=channelPhases[ch];
+      // A source-relative fixed probe gives frequency even when the user holds
+      // 0×. It also avoids dividing by a near-zero (or reversed) source hop.
+      for(let i=0;i<N;i++){
+        probe.re[i]=sampleAt(ch,sourceCenter+probeShift+i-center,
+          state,read,sourceFrames,missing)*win[i];
+        probe.im[i]=0;
+      }
+      fft(probe.re,probe.im);
+      for(let k=0;k<=half;k++){
+        const re=input.re[k],im=input.im[k];
+        mags[k]=Math.hypot(re,im);
+        const phase=Math.atan2(im,re);
+        const phiProbe=Math.atan2(probe.im[k],probe.re[k]);
+        const nominal=TAU*k/N;
+        // Each spectral bin keeps its real instantaneous angular frequency.
+        // phase evolution is in output time, independent of signed source speed.
+        const delta=wrapPhase(phiProbe-phase-nominal*probeShift);
+        const angular=nominal+delta/probeShift;
+        const freq=k===0?0:Math.max(0,Math.min(Math.PI,angular));
+        if(!initialized)phases[k]=phase;
+        else phases[k]+=freq*H*ratio*srcRatio;
+        binPhase[k]=phase;
+      }
+      if(phaseLock){
+        // Laroche-Dolson-style identity phase locking: track the real phase of
+        // each dominant analysis peak, then preserve nearby bin/peak phase
+        // relationships. Unlike regular binwise STFT this suppresses vertical
+        // phase dispersion during slowing/freeze without repeating PCM grains.
+        let maxMag=0,count=0;
+        for(let k=0;k<=half;k++)if(mags[k]>maxMag)maxMag=mags[k];
+        for(let k=1;k<half;k++){
+          if(mags[k]>=mags[k-1]&&mags[k]>=mags[k+1]&&
+             mags[k]>maxMag*.004)peaks[count++]=k;
+        }
+        if(count===0){
+          let best=0;
+          for(let k=1;k<=half;k++)if(mags[k]>mags[best])best=k;
+          peaks[count++]=best;
+        }
+        for(let k=0,j=0;k<=half;k++){
+          while(j+1<count&&
+            Math.abs(peaks[j+1]-k)<Math.abs(peaks[j]-k))j++;
+          const peak=peaks[j];
+          lockedPhases[k]=Math.abs(peak-k)<=4?
+            phases[peak]+wrapPhase(binPhase[k]-binPhase[peak]):phases[k];
+        }
+      }
       const dest=synth[ch];
       dest.re.fill(0);dest.im.fill(0);
-      const input=analysis[ch];
       for(let k=0;k<=half;k++){
         const mag=Math.hypot(input.re[k],input.im[k]);
         if(mag<1e-12)continue;
-        const actualPhase=Math.atan2(input.im[k],input.re[k]);
-        const phase=(phaseLock?lockedPhases[k]:phases[k])+
-          wrapPhase(actualPhase-binPhase[k]);
+        const phase=phaseLock?lockedPhases[k]:phases[k];
         // Pitch independent of source traversal speed: interpolate between
         // destination FFT bins instead of repeating small waveform grains.
         // FFT bins here were measured at sourceSampleRate, whereas
@@ -184,6 +184,7 @@ export function createSpectralTimePitch({
       dest.im[0]=0;dest.im[half]=0;
       fft(dest.re,dest.im,true);
     }
+    initialized=true;
     for(let i=0;i<N;i++){
       const t=start+i;
       if(t<0)continue;
