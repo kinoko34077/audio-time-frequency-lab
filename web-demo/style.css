@@ -1688,3 +1688,10 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 #precision-target{font-size:16px}
 .precision-step{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px}
 .precision-step button{padding:6px 9px}
+
+/* The stereo sample legend is present only at sample-resolved zoom. */
+.wave-sample-key{display:none;position:absolute;top:20px;left:6px;gap:6px;
+  z-index:6;pointer-events:none;font:11px/1.2 ui-monospace,monospace}
+.wave-detail-wrap[data-waveform-mode="samples"][data-waveform-channels="stereo"] .wave-sample-key{display:flex}
+.wave-sample-key span:first-child{color:#75d9c5}
+.wave-sample-key span:last-child{color:#8fb8ff}
