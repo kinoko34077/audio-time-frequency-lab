@@ -816,7 +816,7 @@ function installAudioStretchAction(element,{single,long}){
   // Shared press lifecycle owns cancellation, blur, visibility and capture.
   // Preserve source time captured on pointer-down and the one-shot 520ms hold.
   bindPressRepeat(element,{delay:520,exitMargin:8,
-    onPress:event=>{captured=contextAt(event);},
+    onPress:event=>{captured=contextAt(event);if(event.pointerType==="mouse")element.focus({preventScroll:true});},
     onTap:event=>single(event?.type==="click"?contextAt(event):captured??contextAt(event)),
     onHoldStart:()=>{long(captured??contextAt());return false;}
   });
@@ -1250,9 +1250,9 @@ function paintPlayhead(force=false){
   }
   if(clock.disabled!==!hasAudioSource())clock.disabled=!hasAudioSource();
   const overview=$("#wave"),n=sourceFrames();
-  overview.setAttribute("aria-valuemax",String(Math.max(0,n-1)));
-  overview.setAttribute("aria-valuenow",String(clamp(Math.round(seconds*(state.decoded?.sampleRate||48000)),0,Math.max(0,n-1))));
-  overview.setAttribute("aria-valuetext",time);
+  for(const [name,value] of [["aria-valuemax",String(Math.max(0,n-1))],
+    ["aria-valuenow",String(clamp(Math.round(seconds*(state.decoded?.sampleRate||48000)),0,Math.max(0,n-1)))],
+    ["aria-valuetext",time]])if(overview.getAttribute(name)!==value)overview.setAttribute(name,value);
   $("#duration").textContent=fmtTime(length);
   $("#playhead").style.left=(length?clamp(seconds/length,0,1)*100:0)+"%";
   detailWaveEditor?.refresh(force,seconds);
