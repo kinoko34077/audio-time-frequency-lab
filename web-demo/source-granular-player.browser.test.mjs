@@ -122,8 +122,20 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
         attributeFilter:["data-render-running"]});
     });
     const initialY=initialBox.top+initialBox.height/2;
+    const stoppedFrame=await page.$eval("#wave",e=>e.getAttribute("aria-valuenow"));
+    // Moving an unpressed mouse over either waveform must not initiate a
+    // seek or playback. Only an actual pressed drag may start audition.
+    for(const selector of ["#wave-detail","#wave"]){
+      const b=await page.$eval(selector,e=>{const r=e.getBoundingClientRect();
+        return {left:r.left,top:r.top,width:r.width,height:r.height};});
+      await page.mouse.move(b.left+b.width*.2,b.top+b.height*.5);
+      await page.mouse.move(b.left+b.width*.8,b.top+b.height*.5,{steps:5});
+    }
+    assert.equal(await page.$eval("#wave",e=>e.getAttribute("aria-valuenow")),stoppedFrame);
+    assert.equal(await page.evaluate(()=>Boolean(window.__granularInitPending)),false);
     await page.mouse.move(initialBox.left+initialBox.width*.18,initialY);
     await page.mouse.down();
+    await page.mouse.move(initialBox.left+initialBox.width*.25,initialY);
     await page.waitForFunction(()=>window.__granularInitPending,{timeout:10000});
     await page.evaluate(()=>{
       const set=(id,value)=>{

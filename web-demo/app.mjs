@@ -65,9 +65,6 @@ const granular={speed:1,pitch:0,railMax:2};
 let detailWaveEditor=null,detailWaveScrubbing=false;
 // Scrub speed temporarily overrides transport; it never edits canonical speed.
 let temporaryScrubSpeed=null,scrubMotionToken=0,scrubMotionFrame=0;
-// A non-pressed mouse hover auditions the source sample under the cursor,
-// without overwriting the user-selected playback speed or model settings.
-let hoverWave=null,hoverLaunching=false;
 const ab={a:0,b:0,enabled:true};
 let loopMarkers=[],markerUndo=null;
 function mainTab(){
@@ -1305,7 +1302,7 @@ let activeWavePointer=null;
 function playPosition(){
   // During a native gesture the latest finger/mouse position is the UI source
   // of truth; callback progress/command ACK can lag behind the dragged point.
-  if(activeWavePointer!==null||detailWaveScrubbing||hoverWave!==null)return state.seek;
+  if(activeWavePointer!==null||detailWaveScrubbing)return state.seek;
   if(!state.player||!state.ctx||!duration())return state.seek;
   if(state.player.labStream)return state.player.stream.sourcePositionAt();
   if(state.player.rawPCM){
@@ -1329,7 +1326,7 @@ function playPosition(){
 // transport control: a prediction must NEVER become a seek command.
 function displayPlayPosition(){
   const p=state.player;
-  if(activeWavePointer!==null||detailWaveScrubbing||hoverWave!==null||
+  if(activeWavePointer!==null||detailWaveScrubbing||
      !p?.rawPCM||p.paused||!state.ctx||!state.decoded||!hasAudioSource())
     return playPosition();
   const progress=p.pcmBridge?.latest;
@@ -1372,58 +1369,6 @@ function refreshPlayhead(){
     state.raf=0;refreshPlayhead();
   });
 }
-function waveHoverEnd(owner,restore=true){
-  if(hoverWave?.owner!==owner)return;
-  clearTimeout(hoverWave.idleTimer);
-  hoverWave=null;
-  if(restore)waveformScrubMotion(0,"release");
-}
-function waveHoverSample(owner,sourceFrame){
-  // Only a real, unpressed mouse over a playable granular track is a hover.
-  // Never silently switch a selected Rust/Worker/Dry engine, or unpause after
-  // the user explicitly paused playback.
-  if(!hasAudioSource()||activeWavePointer!==null||detailWaveScrubbing||
-     !isPCMModel(lab.mode)||
-     (!state.player&&mainTab()!=="player")||
-     (state.player&&(!state.player.rawPCM||!state.player.granular||
-       state.player.paused)))return false;
-  if(!state.player&&navigator.userActivation &&
-     !navigator.userActivation.hasBeenActive&&state.ctx?.state!=="running"){
-    setPlayerProcessingStatus("failed",{transport:"stopped"});
-    setPlayerProcessingDetail("ブラウザの音声開始制限。最初に再生を押してください。");
-    return false;
-  }
-  const frame=clamp(Math.round(sourceFrame),0,sourceFrames()-1);
-  const now=performance.now();
-  if(hoverWave?.owner!==owner){
-    if(hoverWave)waveHoverEnd(hoverWave.owner,false);
-    hoverWave={owner,lastFrame:frame,lastTime:now,
-      velocity:0,idleTimer:null};
-    waveformScrubMotion(0,"hold",frame);
-  }else{
-    const h=hoverWave;
-    const speed=scrubSpeed(h.lastFrame,frame,now-h.lastTime,
-      state.decoded.sampleRate);
-    h.lastFrame=frame;h.lastTime=now;h.velocity=speed;
-    waveformScrubMotion(speed,"move",frame);
-  }
-  state.seek=frame/state.decoded.sampleRate;
-  refreshStatusSeek();
-  const h=hoverWave;
-  clearTimeout(h.idleTimer);
-  h.idleTimer=setTimeout(()=>{
-    if(hoverWave===h){
-      h.velocity=0;waveformScrubMotion(0,"hold",h.lastFrame);
-    }
-  },90);
-  if(!state.player&&!hoverLaunching){
-    hoverLaunching=true;
-    void play("player",state.seek).catch(error=>{
-      message("ホバー試聴の開始に失敗: "+error.message,"error");
-    }).finally(()=>{hoverLaunching=false;});
-  }
-  return true;
-}
 function waveFrameFromPointer(e){
   if(!hasAudioSource())return 0;
   const rect=$("#wave").getBoundingClientRect();
@@ -1461,9 +1406,6 @@ waveSurface.addEventListener("pointerdown",e=>{
   if(activeWavePointer!==null)return;
   if((GRANULAR_EXPERIMENT||mainTab()==="player"&&isPCMModel(lab.mode))&&e.isTrusted&&
      (!state.player||(state.player.rawPCM&&state.player.granular))){
-    // A deliberate press takes ownership from hover; no hover-leave easing
-    // may race with this finger/mouse drag's first 0× hold.
-    waveHoverEnd("overview",false);
     cancelTemporaryScrub(false);
     activeWavePointer=e.pointerId;
     const frame=waveFrameFromPointer(e),now=performance.now();
@@ -1485,18 +1427,6 @@ if(PLAYER_GRANULAR_AVAILABLE){
   $("#wave-hint").textContent="波形を押したまま動かしてスクラブ";
   waveSurface.setAttribute("aria-label",
     "波形をタップまたはドラッグして音源位置を移動");
-  const overviewHover=e=>{
-    if(!e.isTrusted||e.pointerType!=="mouse"||e.buttons!==0||
-       activeWavePointer!==null)return;
-    if(waveHoverSample("overview",waveFrameFromPointer(e)))e.preventDefault();
-  };
-  // Layout/overlay dismissal can emit pointerenter without physical
-  // mouse movement. Only a genuine movement starts audible audition.
-  waveSurface.addEventListener("pointermove",overviewHover);
-  waveSurface.addEventListener("pointerleave",e=>{
-    if(e.pointerType==="mouse"&&activeWavePointer===null)
-      waveHoverEnd("overview");
-  });
   waveSurface.addEventListener("pointermove",e=>{
     if(activeWavePointer!==e.pointerId||!overviewGesture)return;
     const g=overviewGesture,now=performance.now(),frame=waveFrameFromPointer(e);
@@ -1562,8 +1492,6 @@ detailWaveEditor=createPlayerWaveEditor({
   getPosition:()=>displayPlayPosition(),
   getMarkers:()=>loopMarkers,
   onScrubMotion:waveformScrubMotion,
-  onHoverFrame:frame=>waveHoverSample("detail",frame),
-  onHoverEnd:restore=>waveHoverEnd("detail",restore),
   onScrubState:active=>{
     // Running Worklet source time can be ahead of the last commanded seek.
     // Capture it BEFORE selecting gesture-owned state.seek, or the central
@@ -1573,7 +1501,7 @@ detailWaveEditor=createPlayerWaveEditor({
   },
   onStart:seconds=>{
     if(!hasAudioSource()||state.player)return;
-    // A non-hover gesture begins audible preview only after actual movement.
+    // A pressed gesture begins audible preview only after actual movement.
     // Start at its moved sample, not the stale pre-touch cursor.
     void play(preferredWaveMode(),Number.isFinite(seconds)?seconds:state.seek)
       .catch(error=>message("スクラブ再生失敗: "+error.message,"error"));
@@ -1881,7 +1809,6 @@ async function mediaBridge(player){
   }
 }
 async function stop(){
-  if(hoverWave)waveHoverEnd(hoverWave.owner,false);
   cancelTemporaryScrub(false);
   // Fence any pending async AudioContext/WASM/Worklet launch. A successful
   // file replacement and explicit stop must never be undone by an old click.
@@ -2944,9 +2871,21 @@ drop.addEventListener("keydown",e=>{
     e.preventDefault();$("#audio-file").click();
   }
 });
-drop.addEventListener("dragover",e=>{e.preventDefault();drop.classList.add("hover");});
-drop.addEventListener("dragleave",()=>drop.classList.remove("hover"));
-drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("hover");load(e.dataTransfer.files[0]);});
+// Accept OS file drags anywhere in the workspace, not only over the
+// small picker. Keep the existing source replacement/validation owner.
+const isFileDrag=e=>Array.from(e.dataTransfer?.types??[]).includes("Files");
+document.addEventListener("dragover",e=>{
+  if(!isFileDrag(e))return;
+  e.preventDefault();e.dataTransfer.dropEffect="copy";drop.classList.add("hover");
+});
+document.addEventListener("dragleave",e=>{
+  if(!e.relatedTarget)drop.classList.remove("hover");
+});
+document.addEventListener("drop",e=>{
+  if(!isFileDrag(e))return;
+  e.preventDefault();drop.classList.remove("hover");
+  const file=e.dataTransfer.files[0];if(file)void load(file);
+});
 
 // WAV export deliberately stays OFFLINE; not required by live playback.
 controls.render.addEventListener("click",()=>{

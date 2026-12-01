@@ -1697,6 +1697,15 @@ test("progressive file selection: stale metadata cannot orphan a newer candidate
         const transfer=new DataTransfer();
         transfer.items.add(new File([bytes],name,{type:"audio/wav"}));
         input.files=transfer.files;input.dispatchEvent(new Event("change",{bubbles:true}));
+      },drop(name){
+        const transfer=new DataTransfer();
+        transfer.items.add(new File([bytes],name,{type:"audio/wav"}));
+        const target=document.querySelector("#wave");
+        const over=new DragEvent("dragover",{bubbles:true,cancelable:true,dataTransfer:transfer});
+        target.dispatchEvent(over);
+        const drop=new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:transfer});
+        target.dispatchEvent(drop);
+        return over.defaultPrevented&&drop.defaultPrevented;
       }};
     },encoded);
     const select=name=>page.evaluate(name=>window.__sourceRace.select(name),name);
@@ -1713,7 +1722,9 @@ test("progressive file selection: stale metadata cannot orphan a newer candidate
     // A finishes stale while B owns an in-flight first PCM read. Selecting C
     // must dispose B BEFORE beginning C's metadata, not after B eventually
     // resolves. On the old code A unconditionally erased B's handle.
-    await select("race-c.wav");await waitEvent("metadata","race-c.wav");
+    assert.equal(await page.evaluate(()=>window.__sourceRace.drop("race-c.wav")),true,
+      "file drop on the waveform is consumed by the existing source loader");
+    await waitEvent("metadata","race-c.wav");
     const beforeRelease=await page.evaluate(()=>window.__sourceRace.events.slice());
     const disposeB=beforeRelease.findIndex(e=>e.type==="dispose"&&e.name==="race-b.wav");
     const metadataC=beforeRelease.findIndex(e=>e.type==="metadata"&&e.name==="race-c.wav");

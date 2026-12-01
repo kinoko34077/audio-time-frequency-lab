@@ -65,7 +65,7 @@ function peakHierarchy(channels){
 export function createPlayerWaveEditor({
   canvas,wrap,overviewSelection,overviewViewport=null,markerA,markerB,zoomIn,zoomOut,zoomLabel,
   rulerTicks=[],getMarkers=()=>[],getPosition,onPosition,onStart,onAB,onScrubState,
-  onScrubMotion=()=>{},onHoverFrame=()=>false,onHoverEnd=()=>{},
+  onScrubMotion=()=>{},
   continuousRefresh=false
 }){
   let channels=null,source=null,detailBuckets=new Map(),detailLevels=new Map(),
@@ -94,9 +94,6 @@ export function createPlayerWaveEditor({
   let lastFrame=NaN,lastSpan=NaN,lastWidth=0,lastHeight=0;
   const pointers=new Map();
   let gesture=null,dragged=false,active=false;
-  // Anchor the unpressed hover to the waveform on pointer entry. Reusing a
-  // shifting playhead on each event would multiply tiny mouse movements.
-  let hover=null;
   function applyPinchMidpoint(g,mid){
     const midpointDelta=mid-g.lastMid;
     g.framePosition=clamp(g.framePosition-
@@ -151,7 +148,6 @@ export function createPlayerWaveEditor({
     });
   }
   function setSource(nextChannels,nextRate){
-    if(hover){hover=null;onHoverEnd(false);}
     source=nextChannels&&typeof nextChannels.read==='function'?
       nextChannels:null;
     channels=source?null:nextChannels;
@@ -463,7 +459,6 @@ export function createPlayerWaveEditor({
     if(!frames)return false;
     const next=clamp(spanFrames*factor,2,Math.max(2,frames));
     if(next===spanFrames)return false;
-    if(hover){hover=null;onHoverEnd(false);}
     // All zoom-only actions change magnification around the fixed head,
     // never the source position. Moving a pinch midpoint remains a scrub.
     spanFrames=next;
@@ -876,24 +871,8 @@ export function createPlayerWaveEditor({
     }
     refresh(true);
   }
-  const pointerHover=e=>{
-    if(!frames||pointers.size||e.pointerType!=="mouse"||e.buttons!==0||
-       !e.isTrusted)return;
-    if(!hover)hover={x:pos(e),frame:center()};
-    const sample=clamp(Math.round(hover.frame+
-      (pos(e)-hover.x)*spanFrames/Math.max(1,canvas.clientWidth)),0,frames-1);
-    if(!onHoverFrame(sample))hover=null;
-  };
-  // Re-exposure after a modal closes is not an audition gesture.
-  canvas.addEventListener("pointermove",pointerHover);
-  canvas.addEventListener("pointerleave",e=>{
-    if(e.pointerType==="mouse"&&hover){
-      hover=null;onHoverEnd(true);
-    }
-  });
   canvas.addEventListener("pointerdown",e=>{
     if(!frames||(e.pointerType==="mouse"&&e.button!==0))return;
-    if(hover){hover=null;onHoverEnd(false);}
     const x=pos(e);
     pointers.set(e.pointerId,{x});
     try{canvas.setPointerCapture(e.pointerId);}catch{}
@@ -995,7 +974,6 @@ export function createPlayerWaveEditor({
     canvas.addEventListener(name,e=>{if(pointers.has(e.pointerId))endGesture(e.pointerId,"cancel");});
   canvas.addEventListener("wheel",e=>{
     if(!frames)return;
-    if(hover){hover=null;onHoverEnd(false);}
     e.preventDefault();onScrubMotion(0,"cancel");
     if(e.ctrlKey||e.metaKey){
       zoom(Math.exp(e.deltaY*.004));
@@ -1009,7 +987,6 @@ export function createPlayerWaveEditor({
     const factor=e.key==="+"||e.key==="="? .5:e.key==="-"?2:null;
     const next=keyboardSourceFrame(e.key,center(),frames,e.shiftKey?spanFrames/5:rate/10);
     if(factor===null&&next===null)return;
-    if(hover){hover=null;onHoverEnd(false);}
     onScrubMotion(0,"cancel");
     e.preventDefault();
     if(factor!==null){zoom(factor);return;}
