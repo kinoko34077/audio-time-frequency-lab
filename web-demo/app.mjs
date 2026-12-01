@@ -24,7 +24,7 @@ import {defineParameter} from "./parameter-binding.mjs";
 import {mountFrequencyUnitField,mountParameterUnitField} from "./frequency-unit-field.mjs";
 import {reconcileFrequencyBounds} from "./frequency-bounds.mjs";
 import {prepareStreamSettings} from "./stream-parameter-contract.mjs";
-import {displaySourceFrameFromProgress} from "./player-display-clock.mjs";
+import {displaySourceFrameFromProgress,formatSourceTime as fmtTime} from "./player-display-clock.mjs";
 import {createPlaybackFeedback} from "./playback-feedback.mjs";
 import {formatPlaybackStatus,rendererMatchesSelection,
   transportFromReceipt,transportFromPlayer,phaseForModelStart} from "./playback-status.mjs";
@@ -196,10 +196,6 @@ function showNumber(id,value){
   if(id==="sine-hz"&&sineUnitControl){sineUnitControl.refresh();return;}
   if(document.activeElement!==field&&Number.isFinite(value))field.value=displayNumber(value);
 }
-const fmtTime=seconds=>{
-  const s=Math.max(0,seconds);
-  return Math.floor(s/60)+":"+(s%60).toFixed(1).padStart(4,"0");
-};
 const sourceFrames=()=>state.source?.sourceFrames??state.dry?.[0]?.length??0;
 const sourceChannels=()=>state.source?.channelCount??state.dry?.length??0;
 const hasAudioSource=()=>Boolean((state.source||state.dry)&&state.decoded);
