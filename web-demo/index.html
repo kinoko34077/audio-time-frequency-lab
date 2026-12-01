@@ -132,6 +132,11 @@
             <button id="play-dry" hidden disabled>原音を聴く</button>
             <button id="play-wet" hidden disabled>モデルで再生</button>
           </div>
+          <div class="player-output-level" aria-label="再生音量">
+            <button type="button" id="player-mute" aria-label="消音" aria-pressed="false">消音</button>
+            <input type="range" id="player-volume" min="0" max="100" step="1" value="100" aria-label="再生音量">
+            <output id="player-volume-value" for="player-volume">100%</output>
+          </div>
           <div id="audio-status-row" class="audio-status-row" data-visible="false">
             <span id="audio-state-summary" class="sr-only" role="status" aria-live="polite">停止中</span>
             <button type="button" id="audio-diagnostics-toggle" aria-controls="runtime-hud" aria-expanded="false" hidden>詳細</button>
@@ -147,7 +152,7 @@
               <output id="granular-speed-output" for="granular-speed" hidden>1.00×</output>
             </div>
             <div class="player-tune-control">
-              <label for="granular-pitch">音程</label>
+              <label id="granular-pitch-label" for="granular-pitch" tabindex="0" aria-haspopup="menu" title="長押し・右クリック・Shift+F10で音程を0半音に戻す">音程</label>
               <input id="granular-pitch" type="range" min="-12" max="12" step=".1" value="0" aria-label="音程の変更">
               <span class="inline-number"><input id="granular-pitch-value" type="number" min="-12" max="12" step="any" value="0" inputmode="decimal" aria-label="音程の精密入力（半音）"><span class="player-tune-unit" aria-hidden="true">半音</span></span>
               <output id="granular-pitch-output" for="granular-pitch" hidden>0.0 半音</output>

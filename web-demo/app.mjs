@@ -17,6 +17,7 @@ import {frequencyFromSlider,sliderFromFrequency,holdFromFrequency,drawCrusherPre
 import {drawFrequencyGraph} from "./graph.mjs";
 import {mountDualThumb} from "./dual-thumb.mjs";
 import {switchAudioRoute} from "./audio-route.mjs";
+import {createAudioOutputLevel,validateOutputLevel} from "./audio-output-level.mjs";
 import {engineForInbandCurve} from "./engine-policy.mjs";
 import {canExportChannels} from "./export-policy.mjs";
 import {mapAtFrequency} from "./harmonics.mjs";
@@ -116,6 +117,35 @@ const state={
   precise:Object.create(null),
   effective:{low:20,high:16000},raf:0,lastStats:null,mathCore:null,wasmPromise:null,rebuildTimer:null,overviewResizeTimer:null,sine:null,loadToken:0,transportEpoch:0
 };
+// User listening level is independent of transport and temporary seek fades.
+// Persist only this small preference, never a source or its PCM.
+const OUTPUT_LEVEL_KEY="audio-lab-output-level";
+let outputPreference={volume:100,muted:false};
+try{
+  const saved=localStorage.getItem(OUTPUT_LEVEL_KEY);
+  if(saved!==null)outputPreference=validateOutputLevel(JSON.parse(saved));
+}catch{}
+function refreshOutputLevel(){
+  const {volume,muted}=outputPreference;
+  $("#player-volume").value=String(volume);
+  $("#player-volume-value").textContent=volume+"%";
+  const button=$("#player-mute");
+  button.setAttribute("aria-pressed",String(muted));
+  button.textContent=muted?"消音中":"消音";
+}
+function editOutputLevel(next){
+  outputPreference=validateOutputLevel(next);
+  state.player?.outputLevel?.set(outputPreference);
+  refreshOutputLevel();
+  try{localStorage.setItem(OUTPUT_LEVEL_KEY,JSON.stringify(outputPreference));}catch{}
+}
+$("#player-volume").addEventListener("input",event=>{
+  editOutputLevel({...outputPreference,volume:Number(event.target.value)});
+});
+$("#player-mute").addEventListener("click",()=>{
+  editOutputLevel({...outputPreference,muted:!outputPreference.muted});
+});
+refreshOutputLevel();
 const lab={mode:initialModel,speed:1,semitones:0,fftSize:2048,shortFftSize:512,longFftSize:2048,referenceWindows:8,periodCycles:8,individual:false,processed:null,worker:null,job:0};
 function setPlayerProcessingStatus(phase,{transport,model=lab.mode,
   individual=lab.individual,speed=granular.speed,pitch=granular.pitch}={}){
@@ -217,8 +247,9 @@ function refreshGranular(changedKind=null){
     fitInlineNumber(input);
     $("#granular-speed-output").textContent=formatPlaybackSpeed(granular.speed)+"×";
     const rangeHint="速度レールの範囲：±"+granular.railMax+"倍。右クリック・長押し・Shift+F10で切替";
-    $("#granular-speed-label").title=rangeHint;
-    $("#granular-speed-label").setAttribute("aria-description",rangeHint);
+    const speedMenuHint=rangeHint+"。長押し・右クリック・Shift+F10で範囲設定／速度を1倍に戻す";
+    $("#granular-speed-label").title=speedMenuHint;
+    $("#granular-speed-label").setAttribute("aria-description",speedMenuHint);
     input.setAttribute("aria-description",rangeHint);
     $("#granular-rail-note").textContent=Math.abs(granular.speed)>granular.railMax?
       "指定速度はレール外です。直接入力した数値は保持されています。":"";
@@ -430,12 +461,19 @@ if(PLAYER_GRANULAR_AVAILABLE){
   }
   // Only the visible rail changes; the signed canonical speed is not edited.
   attachParameterContextMenu({doc:document,targets:[$("#granular-speed-label"),$("#granular-speed-value")],
-    suppressClickAfterHold:true,getItems:()=>SPEED_RAIL_PRESETS.map(range=>({
-      label:"±"+range+"倍",role:"menuitemradio",checked:granular.railMax===range,
-      onSelect:()=>{
-        granular.railMax=validateSpeedRailRange(range);refreshGranular("speed");
-      }
-    }))});
+    suppressClickAfterHold:true,getItems:()=>[
+      ...SPEED_RAIL_PRESETS.map(range=>({
+        label:"±"+range+"倍",role:"menuitemradio",checked:granular.railMax===range,
+        onSelect:()=>{
+          granular.railMax=validateSpeedRailRange(range);refreshGranular("speed");
+        }
+      })),
+      {label:"速度を1倍に戻す",onSelect:()=>editGranular("speed","1")}
+    ]});
+  attachParameterContextMenu({doc:document,targets:[$("#granular-pitch-label")],
+    suppressClickAfterHold:true,getItems:()=>[
+      {label:"音程を0半音に戻す",onSelect:()=>editGranular("pitch","0")}
+    ]});
   refreshGranular();
 }
 // Playback / model tab navigation owns presentation only. Existing song,
@@ -1815,7 +1853,7 @@ async function stop(){
   }
   try{p.source?.stop();}catch{}
   try{p.source?.disconnect();p.worklet?.disconnect();p.wet?.disconnect();
-    p.dry.disconnect();p.master.disconnect();p.directRoute.disconnect();
+    p.dry.disconnect();p.outputLevel?.node.disconnect();p.master.disconnect();p.directRoute.disconnect();
     p.bridgeRoute?.disconnect();}catch{}
   try{p.worklet?.port.postMessage({type:"dispose"});}catch{}
   try{const el=$("#background-output");el.pause();el.srcObject=null;}catch{}
@@ -2065,11 +2103,14 @@ async function play(mode="wet",offset=null){
         }
       });
       if(launchEpoch!==state.transportEpoch){bridge.dispose();return;}
-      const master=ctx.createGain(),directRoute=ctx.createGain();
+      // Raw PCM has no host seek fade. Reuse its existing master as the
+      // level node instead of adding another unity stage.
+      const outputLevel=createAudioOutputLevel(ctx,outputPreference);
+      const master=outputLevel.node,directRoute=ctx.createGain();
       directRoute.gain.value=1;bridge.connect(master);
       master.connect(directRoute);directRoute.connect(ctx.destination);
       const player={rawPCM:true,directDry:true,pcmBridge:bridge,mode,granular:granularActive,appliedLabMode:granularActive?activeSynthMode:null,
-        labRealtime:false,labProcessed:false,master,directRoute,bridgeRoute:null,
+        labRealtime:false,labProcessed:false,master,outputLevel,directRoute,bridgeRoute:null,
         outputRoute:"direct",offset:at,at:ctx.currentTime,
         paused:false,pauseBusy:false,initializing:granularActive};
       state.player=player;
@@ -2182,10 +2223,12 @@ async function play(mode="wet",offset=null){
       const ctx=await context();
       if(launchEpoch!==state.transportEpoch)return;
       const dry=ctx.createGain(),master=ctx.createGain(),directRoute=ctx.createGain();
+      const outputLevel=createAudioOutputLevel(ctx,outputPreference);
       dry.gain.value=1;master.gain.value=1;directRoute.gain.value=1;
-      dry.connect(master);master.connect(directRoute);directRoute.connect(ctx.destination);
+      dry.connect(outputLevel.node);outputLevel.node.connect(master);
+      master.connect(directRoute);directRoute.connect(ctx.destination);
       const player={
-        directDry:true,worklet:null,dry,wet:null,master,directRoute,
+        directDry:true,worklet:null,dry,wet:null,master,outputLevel,directRoute,
         labProcessed:offlineRequest,labRealtime:false,
         bridgeRoute:null,outputRoute:"direct",buffer:makeBuffer(offlineRequest),
         source:null,mode:offlineRequest?"wet":"dry",at:ctx.currentTime,offset:0
@@ -2226,14 +2269,15 @@ async function play(mode="wet",offset=null){
       outputChannelCount:[sourceChannels(),sourceChannels()]
     });
     const dry=ctx.createGain(),wet=ctx.createGain(),master=ctx.createGain();
+    const outputLevel=createAudioOutputLevel(ctx,outputPreference);
     worklet.connect(wet,0);worklet.connect(dry,1);
-    dry.connect(master);wet.connect(master);
+    dry.connect(outputLevel.node);wet.connect(outputLevel.node);outputLevel.node.connect(master);
     const directRoute=ctx.createGain();
     directRoute.gain.value=1;
     master.connect(directRoute);directRoute.connect(ctx.destination);
     master.gain.value=1;
     const player={
-      worklet,dry,wet,master,directRoute,bridgeRoute:null,outputRoute:"direct",
+      worklet,dry,wet,master,outputLevel,directRoute,bridgeRoute:null,outputRoute:"direct",
       buffer:makeBuffer(),source:null,labRealtime:lab.mode==="live",labProcessed:false,
       appliedLabMode:lab.mode,appliedSpeed:lab.mode==="live"?lab.speed:1,
       mode,quality:current.qualityIndex,engine:current.engine,hopDiv:current.hopDiv,at:ctx.currentTime,
@@ -3364,7 +3408,7 @@ async function startModelPlayback(offset=null,appliedOverride=null){
       jointBackend:applied.individual?applied.mode:null,
       fftSize:applied.fftSize,shortFftSize:applied.shortFftSize,
       longFftSize:applied.longFftSize,referenceWindows:applied.referenceWindows,
-      periodCycles:applied.periodCycles,startSeconds:where,
+      periodCycles:applied.periodCycles,startSeconds:where,outputPreference,
       loopStartFrame:ab.a,
       loopEndFrame:ab.b||sourceFrames(),
       loopEnabled:ab.enabled,
@@ -3400,10 +3444,10 @@ async function startModelPlayback(offset=null,appliedOverride=null){
     if(epoch!==state.transportEpoch){stream.stop();return;}
     player={labStream:true,stream,mode:"wet",appliedLabMode:applied.mode,
       appliedConfig:applied,offset:where,at:ctx.currentTime,
-      sourceTimeRate:applied.speed,master:stream.master,
+      sourceTimeRate:applied.speed,master:stream.master,outputLevel:stream.outputLevel,
       acceptedLoop:{a:ab.a,b:ab.b||sourceFrames(),
         enabled:ab.enabled}};
-    state.player=player;controls.stop.disabled=false;
+    state.player=player;player.outputLevel.set(outputPreference);controls.stop.disabled=false;
     refreshAB();
     setMainTransportIcon("stop","選択した処理モデルを停止");
     mediaStatus(true);stream.start();player.playRequested=true;refreshPlayhead();

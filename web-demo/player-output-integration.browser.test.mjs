@@ -69,7 +69,7 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
     await page.click("#granular-speed-label",{button:"right"});
     const speedRails=await page.evaluate(()=>({
       railValue:document.querySelector('#fw-unit-snap-menu [aria-checked="true"]').textContent,
-      railOptions:[...document.querySelectorAll("#fw-unit-snap-menu button")].map(option=>option.textContent),
+      railOptions:[...document.querySelectorAll('#fw-unit-snap-menu [role="menuitemradio"]')].map(option=>option.textContent),
       min:document.querySelector("#granular-speed").min,
       max:document.querySelector("#granular-speed").max,
       preciseMin:document.querySelector("#granular-speed-value").min,
@@ -80,6 +80,44 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       preciseMin:"-8",preciseMax:"8"
     },"the rail starts at ±2×, retains a selectable ±8×, and precise input keeps ±8×");
     await page.keyboard.press("Escape");
+    // The existing parameter menus own both reset entries. Verify each
+    // independently without introducing another canonical parameter state.
+    const setTune=(id,value)=>page.$eval(id,(el,v)=>{
+      el.value=String(v);el.dispatchEvent(new Event("change",{bubbles:true}));
+    },value);
+    await setTune("#granular-speed-value",-1.25);
+    await setTune("#granular-pitch-value",3.5);
+    await page.click("#granular-speed-label",{button:"right"});
+    await page.click('#fw-unit-snap-menu [role="menuitem"]');
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"1");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"3.5");
+    await setTune("#granular-speed-value",-1.25);
+    await page.focus("#granular-pitch-label");
+    await page.keyboard.down("Shift");await page.keyboard.press("F10");await page.keyboard.up("Shift");
+    await page.click('#fw-unit-snap-menu [role="menuitem"]');
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"0");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.25");
+    // The real-time test installs a silent sink on every destination.
+    // A separate page runs ONLY an OfflineAudioContext, which never
+    // reaches an audio device and is not subject to the real-time guard.
+    const offlinePage=await browser.newPage();
+    let exactLevel;
+    try{
+      await offlinePage.goto("http://127.0.0.1:"+port+"/audio-output-level.mjs");
+      exactLevel=await offlinePage.evaluate(async()=>{
+      const {createAudioOutputLevel}=await import("./audio-output-level.mjs");
+      const render=async(volume,muted)=>{
+        const ctx=new OfflineAudioContext(1,128,48000),source=ctx.createConstantSource();
+        source.offset.value=.5;
+        const level=createAudioOutputLevel(ctx,{volume,muted});
+        source.connect(level.node);level.node.connect(ctx.destination);source.start();
+        return (await ctx.startRendering()).getChannelData(0)[64];
+      };
+      return [await render(100,false),await render(40,false),await render(40,true)];
+      });
+    }finally{await offlinePage.close();}
+    assert.ok(Math.abs(exactLevel[0]-.5)<1e-6&&Math.abs(exactLevel[1]-.2)<1e-6&&exactLevel[2]===0,
+      "real WebAudio gain ratio and mute: "+JSON.stringify(exactLevel));
     const decodedRate=Number((await page.$eval("#file-meta",el=>el.textContent))
       .match(/(\d+)Hz/)?.[1]);
     assert.ok(decodedRate>=8000&&decodedRate<=192000);
@@ -180,6 +218,41 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       p.value="7.1234";p.dispatchEvent(new Event("change",{bubbles:true}));
     });
     await observe("zero-sustain",0,7.1234);
+    const measureLevel=async()=>{
+      const readings=[];
+      for(let i=0;i<6;i++){
+        await sleep(40);
+        readings.push(await page.evaluate(()=>Math.max(0,...window.__audioOutputPaths.map(({analyser})=>{
+          const data=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(data);
+          return Math.sqrt(data.reduce((sum,x)=>sum+x*x,0)/data.length);
+        }))));
+      }
+      return Math.max(...readings);
+    };
+    const setLevel=value=>page.$eval("#player-volume",(el,value)=>{
+      el.value=String(value);el.dispatchEvent(new Event("input",{bubbles:true}));
+    },value);
+    await setLevel(40);await sleep(150);
+    const quiet=await measureLevel();
+    assert.ok(quiet>1e-4,"40% must still produce actual PCM");
+    await page.click("#player-mute");await sleep(230);
+    const silent=await measureLevel();
+    assert.ok(silent<1e-6,"both direct/media actual output paths muted: "+silent);
+    assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
+    assert.equal(await page.$eval("#player-mute",el=>el.getAttribute("aria-pressed")),"true");
+    const persisted=await page.evaluate(()=>JSON.parse(localStorage.getItem("audio-lab-output-level")));
+    assert.deepEqual(persisted,{volume:40,muted:true});
+    await page.click("#main-tab-model");
+    assert.equal(await page.$eval("#player-mute",el=>el.getAttribute("aria-pressed")),"true");
+    await page.click("#main-tab-player");await page.click("#player-mute");await sleep(150);
+    const restored=await measureLevel();
+    assert.ok(restored>1e-4,"restore must resume actual sound, not just change a label");
+    assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
+    assert.equal(await page.$eval("#rt-telemetry",el=>Number(el.dataset.pcmNodeStarts)),nodeStarts);
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"0");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+    await setLevel(100);
+    console.log("W12_OUTPUT_LEVEL "+JSON.stringify({exactLevel,quiet,silent,restored,nodeStarts,persisted}));
     await page.evaluate(()=>{
       const e=document.querySelector("#granular-speed-value");
       e.value="-1";e.dispatchEvent(new Event("change",{bubbles:true}));
@@ -375,6 +448,18 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       scope:"CHROMIUM_WEB_AUDIO_OUTPUT_PCMC_SAMPLES_NOT_PHYSICAL_DAC"
     }));
     await page.click("#stop");
+    await setLevel(37);await page.click("#player-mute");
+    await page.reload({waitUntil:"domcontentloaded"});
+    await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:20000});
+    const reloaded=await page.evaluate(()=>({
+      volume:document.querySelector("#player-volume").value,
+      muted:document.querySelector("#player-mute").getAttribute("aria-pressed"),
+      source:document.querySelector("#audio-file").files.length,
+      playDisabled:document.querySelector("#play-main").disabled
+    }));
+    assert.deepEqual(reloaded,{volume:"37",muted:"true",source:0,playDisabled:true},
+      "only listening preference restored, never audio source/autoplay");
+    console.log("W12_RELOAD_PREFERENCE "+JSON.stringify(reloaded));
   }finally{await cleanupTestProcesses(browser,[server],"audio output HTTP server");}
 });
 

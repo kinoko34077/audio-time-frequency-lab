@@ -72,10 +72,21 @@ test("individual-period Worker applies and wraps edited source-frame A/B without
       await page.evaluateOnNewDocument(guardSource=>{
         const audit={messages:[],jobs:[],results:[],worklets:[],workers:[],
           commands:[],
-          probe:null,mutedOutputRoutes:0,audioOutputMuteGain:null,
+          probe:null,outputProbes:[],mutedOutputRoutes:0,audioOutputMuteGain:null,
           audioOutputMuteGains:[]};
         Object.defineProperty(window,"__labAudit",{value:audit});
         (0,eval)(`(${guardSource})`)(window,audit);
+        const silentConnect=AudioNode.prototype.connect;
+        AudioNode.prototype.connect=function(destination,...args){
+          if(destination===this.context.destination){
+            const probe=this.context.createAnalyser();probe.fftSize=2048;
+            silentConnect.call(this,probe,...args);
+            silentConnect.call(probe,destination);
+            audit.outputProbes.push(probe);
+            return destination;
+          }
+          return silentConnect.call(this,destination,...args);
+        };
         const nativePortPostMessage=MessagePort.prototype.postMessage;
         MessagePort.prototype.postMessage=function(message,...args){
           if(message?.type==="worker-seek-stage")
@@ -198,6 +209,34 @@ test("individual-period Worker applies and wraps edited source-frame A/B without
       assert.equal(before.worklets,1,before);
       assert.equal(before.model,"pv",before);
       assert.ok(before.rms>.01,before);
+      // Probe AFTER listening gain as well as the pre-gain worker PCM.
+      const levelEvidence=async()=>page.evaluate(()=>{
+        const audit=window.__labAudit;
+        const rms=probe=>{
+          const pcm=new Float32Array(probe.fftSize);probe.getFloatTimeDomainData(pcm);
+          return Math.sqrt(pcm.reduce((sum,x)=>sum+x*x,0)/pcm.length);
+        };
+        return {output:Math.max(0,...audit.outputProbes.map(rms)),
+          beforeLevel:rms(audit.probe),worklets:audit.worklets.length};
+      });
+      await page.waitForFunction(()=>{
+        const probes=window.__labAudit.outputProbes;
+        return probes.some(probe=>{const pcm=new Float32Array(probe.fftSize);probe.getFloatTimeDomainData(pcm);
+          return pcm.some(x=>Math.abs(x)>.01);});
+      },{timeout:5000});
+      const audible=await levelEvidence();
+      await page.$eval("#player-volume",el=>{el.value="40";el.dispatchEvent(new Event("input",{bubbles:true}));});
+      await page.click("#player-mute");
+      await new Promise(resolve=>setTimeout(resolve,260));
+      const muted=await levelEvidence();
+      assert.ok(muted.output<1e-6&&muted.beforeLevel>.01&&muted.worklets===1,JSON.stringify(muted));
+      await page.click("#player-mute");
+      await new Promise(resolve=>setTimeout(resolve,180));
+      const restored=await levelEvidence();
+      assert.ok(restored.output>1e-3&&restored.worklets===1&&restored.beforeLevel>.01,JSON.stringify(restored));
+      assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
+      await page.$eval("#player-volume",el=>{el.value="100";el.dispatchEvent(new Event("input",{bubbles:true}));});
+      console.log("W12_WORKER_OUTPUT_LEVEL "+JSON.stringify({audible,muted,restored}));
       const a=before.sampleRate*2,b=before.sampleRate*4;
       await page.evaluate(({a,b})=>{
         for(const [edge,value] of [["a",a],["b",b]]){

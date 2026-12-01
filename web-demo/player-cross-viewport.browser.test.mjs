@@ -402,7 +402,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.ok(geometry.speedLabel.width<=34,"range selector must not reserve label width");
         assert.equal(await page.evaluate(()=>document.querySelector("#granular-range")),null);
         await page.click("#granular-speed-label",{button:"right"});
-        assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll("#fw-unit-snap-menu button")].map(e=>[e.textContent,e.getAttribute("aria-checked")])),
+        assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#fw-unit-snap-menu [role="menuitemradio"]')].map(e=>[e.textContent,e.getAttribute("aria-checked")])),
           [["±1倍","false"],["±2倍","true"],["±4倍","false"],["±8倍","false"]]);
         await page.click("#fw-unit-snap-menu button:nth-child(1)");
         assert.equal(await page.$eval("#granular-speed",el=>el.max),"1");
