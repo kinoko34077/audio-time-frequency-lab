@@ -24,11 +24,30 @@ export function nearestMarkerLoop(markers,position,sourceFrames){
   return b>a?{a,b}:null;
 }
 
+function validLoopEdit(loop,edge,frame,sourceFrames){
+  return Number.isSafeInteger(sourceFrames)&&sourceFrames>=1&&
+    validFrame(loop?.a)&&validFrame(loop?.b)&&loop.a<loop.b&&loop.b<=sourceFrames&&
+    (edge==="a"||edge==="b")&&Number.isFinite(frame);
+}
+
+// Chosen endpoint wins. Crossing the other moves it using the old length,
+// limited only by the source edge. This owns both direct and precise edits.
+export function reconcileLoopEndpoint(loop,edge,frame,sourceFrames){
+  if(!validLoopEdit(loop,edge,frame,sourceFrames)||!Number.isSafeInteger(frame))return null;
+  const span=loop.b-loop.a;
+  let {a,b}=loop;
+  if(edge==="a"){
+    a=Math.max(0,Math.min(sourceFrames-1,frame));
+    if(a>=b)b=Math.min(sourceFrames,a+span);
+  }else{
+    b=Math.max(1,Math.min(sourceFrames,frame));
+    if(b<=a)a=Math.max(0,b-span);
+  }
+  return {a,b};
+}
+
 export function shiftLoopToFrame(loop,edge,frame,sourceFrames){
-  if(!Number.isSafeInteger(sourceFrames)||sourceFrames<1||
-     !Number.isSafeInteger(loop?.a)||!Number.isSafeInteger(loop?.b)||
-     loop.a<0||loop.b<=loop.a||loop.b>sourceFrames||
-     (edge!=="a"&&edge!=="b")||!Number.isFinite(frame))return null;
+  if(!validLoopEdit(loop,edge,frame,sourceFrames))return null;
   const span=loop.b-loop.a;
   if(span>=sourceFrames)return {a:0,b:sourceFrames};
   if(edge==="a"){
