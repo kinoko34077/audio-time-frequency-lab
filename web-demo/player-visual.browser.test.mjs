@@ -128,6 +128,14 @@ async function layoutEvidence(page,tag){
             return Math.round(Math.abs(actual-expected)*100)/100;
           });
       })(),
+      rulerLabelFit:(()=>{
+        const canvas=document.querySelector("#wave-detail").getBoundingClientRect();
+        const labels=[...document.querySelectorAll(".wave-detail-ruler [data-ruler-tick]:not([hidden])")]
+          .filter(e=>getComputedStyle(e).visibility==="visible")
+          .map(e=>e.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
+        return {count:labels.length,inside:labels.every(r=>r.left>=canvas.left-1&&r.right<=canvas.right+1),
+          disjoint:labels.every((r,i)=>i===0||r.left>=labels[i-1].right+3)};
+      })(),
       markerBelowRuler:(()=>{
         const ruler=document.querySelector(".wave-detail-ruler").getBoundingClientRect();
         const marker=[...document.querySelectorAll(".wave-marker")]
@@ -288,6 +296,8 @@ async function layoutEvidence(page,tag){
   assert.ok(value.rulerCoordinateErrors.every(error=>error<=1),
     "ruler labels keep the waveform's full source-time coordinate system: "+
       JSON.stringify(value.rulerCoordinateErrors));
+  assert.ok(value.rulerLabelFit.count>0&&value.rulerLabelFit.inside&&value.rulerLabelFit.disjoint,
+    "visible ruler text is whole and non-overlapping: "+JSON.stringify(value.rulerLabelFit));
   assert.equal(value.markerBelowRuler.fits,true,
     "A/B markers begin just below the compact ruler: "+JSON.stringify(value.markerBelowRuler));
   assert.equal(value.clockAtBottom,true,"only current position belongs to the detailed waveform clock");
