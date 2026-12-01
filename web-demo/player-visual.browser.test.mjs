@@ -161,6 +161,18 @@ async function layoutEvidence(page,tag){
         return {frameError:Math.abs(frame-Math.min(max,Math.round((max+1)*head/100))),
           timeError:Math.abs(elapsed-length*head/100)};
       })(),
+      overviewGeometry:(()=>{
+        const canvas=document.querySelector("#wave").getBoundingClientRect();
+        const plane=document.querySelector(".wave-overview-plane").getBoundingClientRect();
+        const head=document.querySelector("#playhead"),selection=document.querySelector("#wave-overview-selection");
+        const hb=head.getBoundingClientRect(),sb=selection.getBoundingClientRect();
+        const left=parseFloat(selection.style.left||"0"),width=parseFloat(selection.style.width||"100");
+        const position=parseFloat(head.style.left||"0");
+        return {planeError:Math.max(Math.abs(plane.left-canvas.left),Math.abs(plane.right-canvas.right),Math.abs(plane.top-canvas.top),Math.abs(plane.bottom-canvas.bottom)),
+          headError:Math.abs(hb.left+hb.width/2-(canvas.left+canvas.width*position/100)),
+          selectionError:Math.max(Math.abs(sb.left-(canvas.left+canvas.width*left/100)),Math.abs(sb.width-canvas.width*width/100)),
+          headTopError:Math.abs(hb.top-canvas.top),headBottomError:Math.abs(hb.bottom-canvas.bottom)};
+      })(),
       overviewClock:(()=>{
         const wrap=document.querySelector(".wave-wrap").getBoundingClientRect();
         const bounds=document.querySelector(".overview-time-bounds");
@@ -303,6 +315,8 @@ async function layoutEvidence(page,tag){
   assert.equal(value.clockAtBottom,true,"only current position belongs to the detailed waveform clock");
   assert.ok(value.displayProjection.frameError<=1&&value.displayProjection.timeError<=.051,
     "one display projection for detail center, elapsed and overview: "+JSON.stringify(value.displayProjection));
+  assert.ok(Object.values(value.overviewGeometry).every(error=>error<=1),
+    "overview canvas, actual playhead and A/B rectangle share one geometry plane: "+JSON.stringify(value.overviewGeometry));
   assert.ok(value.overviewClock.inside&&value.overviewClock.transparent&&value.overviewClock.disjoint&&
     value.overviewClock.start==="0:00.0",
     "full-source start/end stay inside the overview without intercepting seeks: "+JSON.stringify(value.overviewClock));

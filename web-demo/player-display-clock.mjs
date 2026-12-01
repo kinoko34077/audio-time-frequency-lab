@@ -37,3 +37,27 @@ export function displaySourceFrameFromProgress(progress,{audioTime,sourceRate,so
   }
   return clamp(predicted,0,sourceFrames);
 }
+
+
+// Quantize once, before separating minutes/seconds. Display-only; never
+// feed the rounded text back into a source-frame or transport command.
+export function formatSourceTime(seconds,precision=1){
+  if(!Number.isInteger(precision)||precision<0||precision>8)
+    throw RangeError("invalid time display precision");
+  if(!Number.isFinite(seconds))return "—";
+  const value=Math.max(0,seconds),unit=10**precision;
+  const ticks=Math.round(value*unit);
+  // For exceptionally long coordinates, retain the integer seconds rather
+  // than multiplying them beyond the safe-integer range.
+  let whole,fraction;
+  if(Number.isSafeInteger(ticks)){
+    whole=Math.floor(ticks/unit);fraction=ticks%unit;
+  }else{
+    whole=Math.floor(value);
+    fraction=Math.round((value-whole)*unit);
+    if(fraction===unit){whole++;fraction=0;}
+  }
+  const minutes=Math.floor(whole/60);
+  const remainder=String(whole%60).padStart(2,"0");
+  return minutes+":"+remainder+(precision?"."+String(fraction).padStart(precision,"0"):"");
+}
