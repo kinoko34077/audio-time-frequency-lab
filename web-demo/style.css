@@ -1702,3 +1702,7 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
   background:#0a1e27d9;padding:2px 3px;border-radius:3px}
 .wave-detail-wrap[data-waveform-availability="loading"] .wave-data-status,
 .wave-detail-wrap[data-waveform-availability="unavailable"] .wave-data-status{display:block}
+
+.precision-marker-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:5px}
+.precision-marker-actions button{min-width:0;padding:6px 4px;font-size:12px}
+#precision-marker-select{font-size:16px}
