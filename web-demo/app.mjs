@@ -502,7 +502,7 @@ for(const input of document.querySelectorAll(".inline-number input[type=number]"
   },()=>!input.readOnly);
   input.addEventListener("blur",()=>{input.readOnly=true;});
   input.addEventListener("keydown",event=>{
-    if(!input.readOnly&&event.key==="Enter"){event.preventDefault();input.blur();}
+    if(!event.defaultPrevented&&!input.readOnly&&event.key==="Enter"){event.preventDefault();input.blur();}
   });
 }
 // Playback / model tab navigation owns presentation only. Existing song,

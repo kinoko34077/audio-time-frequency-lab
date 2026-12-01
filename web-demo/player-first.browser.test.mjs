@@ -1300,6 +1300,10 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     await setBounds(0,last);
     // Precision entry is transient and edits a draft, never the active
     // source/loop until Apply. Reuse the actual touch and native controls.
+    await page.click("#elapsed",{clickCount:2});
+    await page.waitForSelector("#elapsed-edit:not([hidden])",{visible:true});
+    await page.keyboard.press("Escape");
+    assert.equal(await page.$eval("#elapsed-edit",el=>el.hidden),true);
     await page.click("#position-options");
     await page.waitForSelector("#source-precision[open]");
     assert.equal(await page.$eval("#source-precision",el=>el.matches(":modal")),false);

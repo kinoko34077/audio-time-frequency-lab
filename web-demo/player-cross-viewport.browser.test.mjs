@@ -402,6 +402,12 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.equal(await page.$eval("#player-volume",el=>el.closest(".header")!==null),true);
         assert.equal(await page.$eval("#granular-speed-value",el=>el.readOnly),true);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.readOnly),true);
+        const pitchValue="#granular-pitch-value";
+        if(profile.touch){await page.tap(pitchValue);await page.tap(pitchValue);}
+        else await page.click(pitchValue,{clickCount:2});
+        assert.equal(await page.$eval(pitchValue,el=>el.readOnly),false,"double activation must enter direct editing");
+        await page.$eval(pitchValue,el=>el.blur());
+        assert.equal(await page.$eval(pitchValue,el=>el.readOnly),true);
         await page.click("#granular-pitch-value",{button:"right"});
         await page.waitForSelector("#fw-unit-snap-menu:not([hidden])");
         assert.ok(await page.$eval("#fw-unit-snap-menu",el=>el.textContent.includes("音程を0半音に戻す")));
