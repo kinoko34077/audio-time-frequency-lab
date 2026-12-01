@@ -279,6 +279,10 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             processingMode:this.processingMode,
             pitchRevision:this.synth?.state.pitchRevision??null,
             rawPCM:this.processingMode==="raw"});
+          // A cold loop jump can leave less than one polling interval of PCM.
+          // Send after ACK so the host observes the new refill generation first.
+          if(this.running&&st.sourceFrame!==previousFrame)
+            this.request(this.renderer.needsSourceWindow(4096));
           return;
         }
         if(m.type!=="command")return;
