@@ -97,7 +97,14 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
     await page.click('#fw-unit-snap-menu [role="menuitem"]');
     assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"0");
     assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.25");
-    const exactLevel=await page.evaluate(async()=>{
+    // The real-time test installs a silent sink on every destination.
+    // A separate page runs ONLY an OfflineAudioContext, which never
+    // reaches an audio device and is not subject to the real-time guard.
+    const offlinePage=await browser.newPage();
+    let exactLevel;
+    try{
+      await offlinePage.goto("http://127.0.0.1:"+port+"/audio-output-level.mjs");
+      exactLevel=await offlinePage.evaluate(async()=>{
       const {createAudioOutputLevel}=await import("./audio-output-level.mjs");
       const render=async(volume,muted)=>{
         const ctx=new OfflineAudioContext(1,128,48000),source=ctx.createConstantSource();
@@ -107,7 +114,8 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
         return (await ctx.startRendering()).getChannelData(0)[64];
       };
       return [await render(100,false),await render(40,false),await render(40,true)];
-    });
+      });
+    }finally{await offlinePage.close();}
     assert.ok(Math.abs(exactLevel[0]-.5)<1e-6&&Math.abs(exactLevel[1]-.2)<1e-6&&exactLevel[2]===0,
       "real WebAudio gain ratio and mute: "+JSON.stringify(exactLevel));
     const decodedRate=Number((await page.$eval("#file-meta",el=>el.textContent))
@@ -440,6 +448,18 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       scope:"CHROMIUM_WEB_AUDIO_OUTPUT_PCMC_SAMPLES_NOT_PHYSICAL_DAC"
     }));
     await page.click("#stop");
+    await setLevel(37);await page.click("#player-mute");
+    await page.reload({waitUntil:"domcontentloaded"});
+    await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:20000});
+    const reloaded=await page.evaluate(()=>({
+      volume:document.querySelector("#player-volume").value,
+      muted:document.querySelector("#player-mute").getAttribute("aria-pressed"),
+      source:document.querySelector("#audio-file").files.length,
+      playDisabled:document.querySelector("#play-main").disabled
+    }));
+    assert.deepEqual(reloaded,{volume:"37",muted:"true",source:0,playDisabled:true},
+      "only listening preference restored, never audio source/autoplay");
+    console.log("W12_RELOAD_PREFERENCE "+JSON.stringify(reloaded));
   }finally{await cleanupTestProcesses(browser,[server],"audio output HTTP server");}
 });
 
