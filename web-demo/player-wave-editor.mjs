@@ -83,6 +83,7 @@ export function createPlayerWaveEditor({
   let signalWidth=0,signalHeight=0,signalSpan=NaN;
   let signalNeedsFullPaint=true;
   const signalDirtyRanges=new Map();
+  const rulerLabelWidths=[];
   let rate=48000,levels=null,frames=0,spanFrames=rate*8;
   let lastFrame=NaN,lastSpan=NaN,lastWidth=0,lastHeight=0;
   const pointers=new Map();
@@ -631,13 +632,34 @@ export function createPlayerWaveEditor({
       context.strokeStyle="#507075";context.lineWidth=ratio;
       const capacity=Math.max(2,Math.min(rulerTicks.length||5,Math.floor(w/76)+1));
       const ticks=sourceRulerTicks(c,spanFrames,frames,rate,capacity);
+      // Position marks stay on the time grid. Only the *label* may be
+      // suppressed, based on actual text width; never shift its anchor.
+      const measureLabels=[];
       for(const [index,tick] of rulerTicks.entries()){
-        const value=ticks[index];tick.hidden=!value;
-        tick.textContent=value?.label||"";
+        const value=ticks[index],label=value?.label||"";
+        if(tick.hidden!==!value)tick.hidden=!value;
+        if(tick.textContent!==label){
+          tick.textContent=label;rulerLabelWidths[index]=undefined;
+        }
         if(!value){tick.removeAttribute("data-source-frame");continue;}
         tick.dataset.sourceFrame=String(value.frame);
         tick.style.left=100*value.fraction+"%";
-        // One fixed label anchor; the ruler clips the viewport edges.
+        if(dimensionsChanged||rulerLabelWidths[index]===undefined)
+          measureLabels.push(index);
+      }
+      // Batch DOM measurements before visibility writes. At constant zoom
+      // and text, ordinary playback doesn't remeasure every label.
+      for(const index of measureLabels)
+        rulerLabelWidths[index]=rulerTicks[index].getBoundingClientRect().width;
+      let previousRight=-Infinity;
+      for(const [index,tick] of rulerTicks.entries()){
+        const value=ticks[index];
+        if(!value)continue;
+        const half=rulerLabelWidths[index]/2;
+        const left=value.fraction*w-half,right=value.fraction*w+half;
+        const visible=left>=0&&right<=w&&left>=previousRight+4;
+        tick.style.visibility=visible?"visible":"hidden";
+        if(visible)previousRight=right;
       }
       for(const tick of ticks){
         const x=boundsToX(tick.frame,c,width);
