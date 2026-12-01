@@ -6,6 +6,7 @@
 import {scrubSpeed,releaseScrubSpeed} from "./scrub-kinetics.mjs";
 import {bindPressRepeat} from "./press-repeat.mjs";
 import {formatSourceTime} from "./player-display-clock.mjs";
+import {drawWaveformUnavailableBand} from "./waveform-range-peaks.mjs";
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const DETAIL_READ_FRAMES=32_768;
 const DETAIL_MAX_READS=64;
@@ -160,6 +161,8 @@ export function createPlayerWaveEditor({
     if(rulerTicks[0]?.parentElement)rulerTicks[0].parentElement.hidden=!frames;
     markerA.hidden=!frames;markerB.hidden=!frames;
     wrap.dataset.waveformMode="peaks";
+    wrap.dataset.waveformAvailability=frames?"loading":"empty";
+    canvas.setAttribute("aria-busy",String(Boolean(frames)));
     if(overviewViewport)overviewViewport.hidden=!frames;
     markerHalfWidth=null;
     levels=channels&&frames?peakHierarchy(channels):null;
@@ -428,6 +431,9 @@ export function createPlayerWaveEditor({
           detailRetriedKey=failedKey;detailFailedKey=null;refresh(true);
         },160);
       }
+      // A terminal read failure is a visible state transition even when
+      // no PCM arrived. Use the existing coalesced paint path.
+      contentRevision++;scheduleRefresh();
     }).finally(()=>{
       if(detailPending===requestToken){
         detailPending=null;
@@ -486,6 +492,12 @@ export function createPlayerWaveEditor({
     }
     const count=Math.min(2,source?.channelCount??channels?.length??
       Math.max(1,...rows.map(row=>row.values?.length??0)));
+    // Missing sample cells are not connected or replaced by a zero value.
+    const half=width/spanFrames/2;
+    for(const row of rows)
+      if(!row.values?.length)drawWaveformUnavailableBand(context,
+        Math.max(0,row.x-half,boundsToX(0,c,width)),
+        Math.min(width,row.x+half,boundsToX(frames,c,width)),height,ratio);
     const dots=width/spanFrames>=4*ratio;
     const radius=Math.max(1,1.5*ratio);
     for(let channel=0;channel<count;channel++){
@@ -531,21 +543,28 @@ export function createPlayerWaveEditor({
         Math.abs(Math.log2(b/detailBlockFrames))):[];
     context.strokeStyle="#75d9c5";context.lineWidth=Math.max(1,ratio);
     context.beginPath();
+    let missingStart=null;
+    const closeMissing=x=>{
+      if(missingStart!==null)drawWaveformUnavailableBand(context,missingStart,x,height,ratio);
+      missingStart=null;
+    };
     for(let x=fromX;x<toX;x++){
       const pixelStart=start+x*samplesPerPixel;
       const pixelEnd=start+(x+1)*samplesPerPixel;
       // Time outside the source has no signal. Keeping this region transparent
       // lets the destination paint a stable background at either file edge.
-      if(pixelEnd<=0||pixelStart>=frames)continue;
+      if(pixelEnd<=0||pixelStart>=frames){closeMissing(x);continue;}
       const from=clamp(Math.floor(pixelStart),0,frames-1);
       const to=clamp(Math.ceil(pixelEnd),from+1,frames);
       const peak=sampledPeak(from,to,level,detailCandidates);
-      if(!peak||(peak[0]===0&&peak[1]===0))continue;
+      if(!peak){if(missingStart===null)missingStart=x;continue;}
+      closeMissing(x);
       const [lo,hi]=peak;
       const y1=height/2-hi*height*.40,y2=height/2-lo*height*.40;
       context.moveTo(x,Math.min(y1,y2));
       context.lineTo(x,Math.max(y1+ratio,y2+ratio));
     }
+    closeMissing(toX);
     context.stroke();context.restore();
   }
   function updateSignalBuffer(buffers,c,width,height,ratio,baseChanged,positionChanged){
@@ -645,7 +664,20 @@ export function createPlayerWaveEditor({
           if(!detailBuckets.has(bucket)){detailReady=false;break;}
         }
       }
-      canvas.setAttribute("aria-busy",String(!detailReady));
+      if(source&&detailUsesOverview){
+        const peaks=source.overviewPeaks;
+        if(!peaks?.length)detailReady=false;
+        else{
+          const first=Math.floor(visibleStart*peaks.length/frames);
+          const after=Math.ceil(visibleEnd*peaks.length/frames);
+          for(let i=first;i<after;i++)if(!peaks[i]){detailReady=false;break;}
+        }
+      }
+      const unavailable=detailUsesOverview?source?.overviewBuildComplete===true:
+        Boolean(detailFailedKey&&detailRetryTimer===null);
+      const availability=detailReady?"ready":unavailable?"unavailable":"loading";
+      if(wrap.dataset.waveformAvailability!==availability)wrap.dataset.waveformAvailability=availability;
+      canvas.setAttribute("aria-busy",String(availability==="loading"));
       const buffers=ensureSignalCanvases(width,height);
       if(contentChanged&&!signalNeedsFullPaint&&!signalDirtyRanges.size)
         signalNeedsFullPaint=true;
@@ -655,13 +687,18 @@ export function createPlayerWaveEditor({
         signalBaseChanged,positionChanged);
       context.clearRect(0,0,width,height);
       context.fillStyle="#0a1e27";context.fillRect(0,0,width,height);
+      const sourceLeft=clamp(boundsToX(0,c,width),0,width);
+      const sourceRight=clamp(boundsToX(frames,c,width),0,width);
+      context.fillStyle="#07151c";
+      if(sourceLeft>0)context.fillRect(0,0,sourceLeft,height);
+      if(sourceRight<width)context.fillRect(sourceRight,0,width-sourceRight,height);
       const {a,b,enabled}=onAB();
       const xa=clamp(boundsToX(a,c,width),0,width);
       const xb=clamp(boundsToX(b,c,width),0,width);
       context.fillStyle=enabled?"#447d6b38":"#8b9e9c18";
       context.fillRect(xa,0,Math.max(0,xb-xa),height);
       context.strokeStyle="#33595f";context.lineWidth=ratio;
-      context.beginPath();context.moveTo(0,height/2);context.lineTo(width,height/2);context.stroke();
+      context.beginPath();context.moveTo(sourceLeft,height/2);context.lineTo(sourceRight,height/2);context.stroke();
       if(signalUpdated)context.drawImage(signalCanvas,0,0);
       else drawSignal(context,width,height,c,ratio);
       for(const [frame,color] of [[a,"#69e2c2"],[b,"#ffd38a"]]){
