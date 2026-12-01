@@ -250,7 +250,11 @@ export async function createSourcePCMBridge({
         clearTimeout(ticket.timer);
         if(data.type==="error")ticket.reject(Error(data.message));
         else{
-          if(data.type==="command-accepted"&&ticket.invalidatesRefill)
+          // The render thread owns the actual speed transition. Use its ACK
+          // rather than the host's speculative requested speed; older
+          // ACK shapes retain the existing conservative fallback.
+          if(data.type==="command-accepted"&&
+             (data.refillInvalidated??ticket.invalidatesRefill))
             refillRevision++;
           ticket.resolve(data);
         }

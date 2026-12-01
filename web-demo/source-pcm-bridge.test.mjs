@@ -431,3 +431,36 @@ test("unchanged endpoint windows are reused without rereading or transferring re
     }finally{bridge.dispose();}
   });
 });
+
+test("speed ACK preserves retry generation only for actual same-direction edits",async()=>{
+  await withFakeWorklet(async nodes=>{
+    let prime=true,abortRefill,hold=true,reads=0;
+    const source=pcmSource(async(startFrame,frameCount)=>{
+      if(prime){prime=false;return range(startFrame,frameCount);}
+      reads++;
+      if(hold){hold=false;return new Promise((_,reject)=>{
+        abortRefill=()=>reject(new DOMException("PCM window decode aborted","AbortError"));
+      });}
+      return range(startFrame,frameCount);
+    });
+    const bridge=await createSourcePCMBridge({ctx:context(),source,
+      sourceSampleRate:48_000,startFrame:10_000});
+    try{
+      const node=nodes[0];
+      const need=id=>node.port.onmessage({data:{type:"need-window",frame:70_000,refillId:id}});
+      const accept=refillInvalidated=>node.port.onmessage({data:{type:"command-accepted",
+        requestId:node.sent.findLast(m=>m.op==="speed").requestId,refillInvalidated}});
+      need(17);
+      const same=bridge.setSpeed(2);accept(false);await same;
+      abortRefill();
+      await waitFor(()=>node.sent.some(m=>m.type==="window"&&m.refillId===17));
+      assert.equal(reads,2);
+      hold=true;need(18);
+      const reverse=bridge.setSpeed(-2);accept(true);await reverse;
+      abortRefill();
+      await new Promise(resolve=>setTimeout(resolve,0));
+      assert.equal(reads,3);
+      assert.equal(node.sent.some(m=>m.type==="window"&&m.refillId===18),false);
+    }finally{bridge.dispose();}
+  });
+});

@@ -301,3 +301,57 @@ test("cold PV loop jump prefetches after ACK before the next periodic poll",()=>
     assert.equal(events.filter(m=>m.type==="error").length,0);
   }
 });
+
+test("PV same-direction speed edits preserve delayed source refills",()=>{
+  const sourceFrames=960000,startFrame=200000;
+  const {p,messages}=processor({sourceFrames,sourceSampleRate:48000,
+    channelCount:1,startFrame,speed:6,processingMode:"pv",pitchSemitones:3.6});
+  let requestId=0,seen=0,block=0;
+  const pending=[];
+  const send=data=>p.port.onmessage({data:{...data,requestId:++requestId}});
+  const install=(frame,refillId)=>{
+    const start=chooseSourceWindowStart(frame,sourceFrames,65536,6);
+    const pcm=Float32Array.from({length:65536},(_,i)=>.2*Math.sin((start+i)*.057));
+    send({type:"window",start,channels:[pcm],refillId});
+  };
+  install(startFrame);
+  send({type:"command",op:"play"});
+  for(block=0;block<240;block++){
+    // A 60 Hz control update can arrive before an eight-quantum decoder read.
+    if(block%6===0)send({type:"command",op:"speed",speed:6-block*.012});
+    for(let i=pending.length-1;i>=0;i--){
+      if(pending[i].due<=block){
+        const item=pending.splice(i,1)[0];
+        install(item.frame,item.refillId);
+      }
+    }
+    p.process([],[[new Float32Array(128)]]);
+    for(const m of messages.slice(seen)){
+      if(m.type==="need-window")pending.push({...m,due:block+8});
+    }
+    seen=messages.length;
+  }
+  assert.equal(p.renderer.statistics.missingFrames,0);
+  assert.equal(messages.filter(m=>m.type==="need-window").length,2);
+  assert.equal(messages.filter(m=>m.type==="window-accepted").length,3);
+  assert.equal(messages.filter(m=>m.type==="error").length,0);
+  assert.ok(messages.filter(m=>m.type==="command-accepted"&&m.op==="speed")
+    .every(m=>m.refillInvalidated===false));
+});
+
+test("direction and zero boundaries still invalidate old source refills",()=>{
+  const {p,messages}=processor({sourceFrames:960000,sourceSampleRate:48000,
+    channelCount:1,startFrame:200000,speed:2});
+  let requestId=0;
+  const send=data=>p.port.onmessage({data:{...data,requestId:++requestId}});
+  send({type:"command",op:"play"});
+  for(const speed of [1,-1,-2,0,1]){
+    p.process([],[[new Float32Array(128)]]);
+    const previous=p.pendingRequest;
+    assert.notEqual(previous,null);
+    const invalidated=Math.sign(p.renderer.timeline.state.speed)!==Math.sign(speed);
+    send({type:"command",op:"speed",speed});
+    assert.equal(messages.findLast(m=>m.type==="command-accepted").refillInvalidated,invalidated);
+    assert.equal(p.pendingRequest,invalidated?null:previous);
+  }
+});
