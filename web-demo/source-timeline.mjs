@@ -19,6 +19,28 @@ export function nextSourceSampleIndex(index,state,sourceFrames){
     state.loopStartFrame:Math.min(sourceFrames-1,index+1);
 }
 
+// User-entered source position, not a rounded/predicted display clock.
+// A sample input is exact; time is quantized once to the nearest frame.
+export function parseSourceFrameInput(raw,{unit,sourceRate,min=0,max}){
+  if(!frame(min)||!frame(max)||min>max||!finite(sourceRate)||sourceRate<=0)
+    throw RangeError("invalid source position bounds");
+  const text=String(raw).trim();
+  let value;
+  if(unit==="samples"){
+    if(!/^\d+$/.test(text))throw RangeError("integer sample required");
+    value=Number(text);
+  }else if(unit==="time"){
+    const parts=text.match(/^(\d+):([0-5]?\d(?:\.\d+)?)$/);
+    let seconds;
+    if(parts)seconds=Number(parts[1])*60+Number(parts[2]);
+    else if(/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text))seconds=Number(text);
+    else throw RangeError("invalid source time");
+    value=Math.round(seconds*sourceRate);
+  }else throw RangeError("invalid source position unit");
+  if(!frame(value)||value<min||value>max)throw RangeError("source position out of range");
+  return value;
+}
+
 export function validatePlaybackSpeed(s){
   if(!finite(s)||s<-SPEED_LIMIT||s>SPEED_LIMIT)
     throw RangeError("speed must be finite and within -8..8");
