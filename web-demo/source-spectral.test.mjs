@@ -559,3 +559,57 @@ test("mapped spectral center retains original context for one-sample and signed 
   const bad=createSpectralTimePitch({sourceSampleRate:sr,outputSampleRate:sr,mapAnalysisCenter:()=>NaN});
   assert.throws(()=>bad.render([new Float32Array(128)],{sourceFrame:0,speed:0},()=>0,n),/mapped analysis center/);
 });
+
+// RTR BB04: the previously shared ch0 probe suppresses independent right
+// carriers at non-unit speed. Keep both channels' actual local frequencies
+// while preserving the phase difference of coherent carriers.
+test("PV and STFT preserve independent stereo carriers and coherent phase at signed/zero speed",()=>{
+  const n=131072,start=65536,count=8192,first=32768;
+  const sine=(hz,phase=0,amplitude=.2)=>Float32Array.from({length:n},(_,i)=>amplitude*Math.sin(2*Math.PI*hz*i/SR+phase));
+  const left=sine(440),right=sine(660),zero=new Float32Array(n);
+  const cases=[
+    ["independent",left,right,[440,660]],
+    ["right-only",zero,right,[null,660]],
+    ["coherent",left,left,[440,440],0],
+    ["antiphase",left,sine(440,Math.PI),[440,440],Math.PI],
+    ["quadrature",left,sine(440,Math.PI/2),[440,440],Math.PI/2]
+  ];
+  const projection=(a,hz)=>{
+    let re=0,im=0;
+    for(let i=2048;i<a.length;i++){const theta=2*Math.PI*hz*(i-2048)/SR;re+=a[i]*Math.cos(theta);im-=a[i]*Math.sin(theta);}
+    return {amplitude:2*Math.hypot(re,im)/(a.length-2048),phase:Math.atan2(im,re)};
+  };
+  const evidence=[];
+  for(const phaseLock of [false,true])for(const speed of [.5,-.5,0,1])for(const [kind,l,r,frequencies,expectedPhase] of cases){
+    const renderer=createSourcePCMRenderer({sourceFrames:n,sourceSampleRate:SR,outputSampleRate:SR,channelCount:2,startFrame:start,speed});
+    renderer.installWindow(first,[l.slice(first,first+65536),r.slice(first,first+65536)]);
+    const model=createSpectralTimePitch({sourceSampleRate:SR,outputSampleRate:SR,channelCount:2,phaseLock});
+    const out=[new Float32Array(count),new Float32Array(count)];
+    for(let i=0;i<count;i+=128){
+      const block=[new Float32Array(128),new Float32Array(128)];
+      assert.equal(renderer.renderSpectral(block,model),0,{kind,speed,phaseLock});
+      block.forEach((a,ch)=>out[ch].set(a,i));
+    }
+    const levels=out.map(a=>rms(a.subarray(2048)));
+    const carriers=frequencies.map((hz,ch)=>hz===null?null:projection(out[ch],hz));
+    const phaseError=expectedPhase===undefined?null:Math.abs(Math.atan2(Math.sin(carriers[1].phase-carriers[0].phase-expectedPhase),Math.cos(carriers[1].phase-carriers[0].phase-expectedPhase)));
+    const record={kind,speed,phaseLock,levels,carriers,phaseError};
+    evidence.push(record);
+    for(let ch=0;ch<2;ch++){
+      if(frequencies[ch]===null)assert.ok(levels[ch]<1e-8,JSON.stringify(record));
+      else{
+        assert.ok(levels[ch]>.12&&levels[ch]<.16,JSON.stringify(record));
+        assert.ok(carriers[ch].amplitude>.17&&carriers[ch].amplitude<.23,JSON.stringify(record));
+      }
+    }
+    if(kind==="independent"){
+      assert.ok(projection(out[0],660).amplitude<.02,JSON.stringify(record));
+      assert.ok(projection(out[1],440).amplitude<.02,JSON.stringify(record));
+    }
+    if(phaseError!==null)assert.ok(phaseError<.04,JSON.stringify(record));
+    assert.ok(Math.abs(renderer.timeline.state.sourceFrame-(start+count*speed))<1);
+    if(speed===1)for(let ch=0;ch<2;ch++)
+      assert.ok(out[ch].every((v,i)=>Math.abs(v-[l,r][ch][start+i])<1e-6),JSON.stringify(record));
+  }
+  console.log("STEREO_PV_CHANNEL_PROBE "+JSON.stringify(evidence));
+});
