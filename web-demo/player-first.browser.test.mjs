@@ -1333,6 +1333,101 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     await page.click("#precision-cancel");
     assert.deepEqual(await bounds(),[last-1,last]);
     await setBounds(0,last);
+    // W10: one visible precision surface for exact marker selection and
+    // edits. Existing Mark taps and long press remain the primary shortcuts.
+    const goFrame=async frame=>{
+      await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+      await typePrecision("#precision-sample",frame);await page.click("#precision-apply");
+      await page.waitForFunction(frame=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))===frame,{},frame);
+    };
+    const openMarkers=async()=>{
+      await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+      await page.select("#precision-target","marker");
+    };
+    const markerValues=()=>page.$eval("#precision-marker-select",el=>Array.from(el.options,option=>Number(option.value)));
+    for(const frame of [12000,24000,24001]){
+      await goFrame(frame);await page.click("#player-marker-toggle");
+    }
+    await openMarkers();
+    assert.deepEqual(await markerValues(),[12000,24000,24001]);
+    await page.select("#precision-marker-select","24000");
+    await typePrecision("#precision-sample",24001);
+    assert.equal(await page.$eval("#precision-apply",el=>el.disabled),true,"collision must not delete another marker");
+    await typePrecision("#precision-sample",24002);
+    await page.click("#precision-cancel");
+    await openMarkers();assert.deepEqual(await markerValues(),[12000,24000,24001]);
+    await page.select("#precision-marker-select","24000");
+    await typePrecision("#precision-sample",24002);
+    await page.click("#precision-apply");
+    await openMarkers();assert.deepEqual(await markerValues(),[12000,24001,24002]);
+    await page.select("#precision-marker-select","12000");
+    await page.click("#precision-marker-jump");
+    await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="12000");
+    // Native dialog close events can arrive after an immediate reopen.
+    // Exercise that ordering in one browser task, then use real controls.
+    await page.evaluate(()=>{
+      document.querySelector("#elapsed").click();
+      document.querySelector("#precision-cancel").click();
+      document.querySelector("#elapsed").click();
+    });
+    await page.waitForSelector("#source-precision[open]");
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    await page.select("#precision-target","marker");
+    assert.deepEqual(await markerValues(),[12000,24001,24002]);
+    const nextControl=await page.$eval("#precision-marker-next",el=>({disabled:el.disabled,
+      sample:document.querySelector("#precision-sample").value,
+      position:document.querySelector("#wave-detail").getAttribute("aria-valuenow")}));
+    assert.equal(nextControl.disabled,false,JSON.stringify(nextControl));
+    await page.click("#precision-marker-next");
+    await page.waitForSelector("#source-precision[open]",{hidden:true,timeout:3000});
+    assert.equal(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")),"24001",
+      "next marker must move one canonical position from the reopened dialog");
+    // A real reopened dialog must navigate from the exact stopped frame.
+    // Record hit and post-command state so a failure is actionable, not a
+    // generic 30-second timeout.
+    await openMarkers();
+    const beforePrev=await page.$eval("#precision-marker-prev",el=>{
+      el.scrollIntoView({block:"nearest"});
+      const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      return {disabled:el.disabled,hit:hit?.id,position:document.querySelector("#wave-detail").getAttribute("aria-valuenow"),
+        selection:document.querySelector("#precision-marker-select").value,
+        input:document.querySelector("#precision-sample").value,
+        transport:document.querySelector("#rt-telemetry").dataset.pcmTransport||""};
+    });
+    assert.equal(beforePrev.position,"24001",JSON.stringify(beforePrev));
+    assert.equal(beforePrev.disabled,false,JSON.stringify(beforePrev));
+    assert.equal(beforePrev.hit,"precision-marker-prev",JSON.stringify(beforePrev));
+    await page.click("#precision-marker-prev");
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    const afterPrev=await page.evaluate(()=>({
+      open:document.querySelector("#source-precision").open,
+      frame:document.querySelector("#wave-detail").getAttribute("aria-valuenow"),
+      info:document.querySelector("#precision-info").textContent,
+      transport:document.querySelector("#rt-telemetry").dataset.pcmTransport||""
+    }));
+    console.log("W10_MARKER_PREV "+JSON.stringify({beforePrev,afterPrev,errors}));
+    assert.equal(afterPrev.open,false,JSON.stringify(afterPrev));
+    assert.equal(afterPrev.frame,"12000",JSON.stringify(afterPrev));
+    assert.equal(afterPrev.transport,"","closing a modal cannot start hover audition");
+    await openMarkers();await page.click("#precision-marker-loop");
+    assert.deepEqual(await bounds(),[12000,24001]);
+    await openMarkers();await page.select("#precision-marker-select","24002");
+    await page.click("#precision-marker-remove");
+    await openMarkers();assert.deepEqual(await markerValues(),[12000,24001]);
+    await page.click("#precision-marker-undo");
+    await openMarkers();assert.deepEqual(await markerValues(),[12000,24001,24002]);
+    await page.click("#precision-cancel");
+    const mark=await point("#player-marker-toggle",.5,40);
+    await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[mark]});
+    await new Promise(resolve=>setTimeout(resolve,650));
+    await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    assert.equal(await page.$eval("#player-marker-toggle",el=>el.dataset.markCount),"0");
+    await openMarkers();assert.deepEqual(await markerValues(),[]);
+    await page.click("#precision-marker-undo");
+    await openMarkers();assert.deepEqual(await markerValues(),[12000,24001,24002]);
+    assert.equal(await page.$eval("#precision-marker-undo",el=>el.disabled),true);
+    await page.click("#precision-cancel");
+    await setBounds(0,last);
     // A real dragged touch, as opposed to a stationary tap, must still
     // initiate the actual granular PCM output path. This does not change
     // the saved speed/pitch and allows normal DJ-style release kinetics.

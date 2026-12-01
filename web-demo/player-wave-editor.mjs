@@ -882,7 +882,7 @@ export function createPlayerWaveEditor({
       (pos(e)-hover.x)*spanFrames/Math.max(1,canvas.clientWidth)),0,frames-1);
     if(!onHoverFrame(sample))hover=null;
   };
-  canvas.addEventListener("pointerenter",pointerHover);
+  // Re-exposure after a modal closes is not an audition gesture.
   canvas.addEventListener("pointermove",pointerHover);
   canvas.addEventListener("pointerleave",e=>{
     if(e.pointerType==="mouse"&&hover){

@@ -119,7 +119,7 @@
             <span class="wave-center-head" aria-hidden="true"></span>
             <span id="wave-a-marker" class="wave-marker wave-marker-a" aria-hidden="true" hidden>A</span>
             <span id="wave-b-marker" class="wave-marker wave-marker-b" aria-hidden="true" hidden>B</span>
-            <div class="transport"><button type="button" id="elapsed" title="再生位置・A/Bを精密指定" aria-haspopup="dialog" aria-controls="source-precision" disabled>0:00.0</button><span id="wave-hint" class="sr-only">波形を押して移動</span></div>
+            <div class="transport"><button type="button" id="elapsed" title="再生位置・A/B・目印を精密指定" aria-haspopup="dialog" aria-controls="source-precision" disabled>0:00.0</button><span id="wave-hint" class="sr-only">波形を押して移動</span></div>
           </div>
           <div class="wave-wrap"><div class="wave-overview-plane"><canvas id="wave" role="button" tabindex="0" aria-label="全体波形をタップして位置を移動"></canvas><div id="wave-overview-selection" class="wave-overview-selection" aria-hidden="true"></div><div id="wave-overview-viewport" class="wave-overview-viewport" aria-hidden="true" hidden></div><div id="playhead" class="playhead"></div></div><div class="overview-time-bounds"><span id="overview-start" aria-label="音源開始時刻">0:00.0</span><span id="duration" aria-label="音源終了時刻">0:00.0</span></div></div>
         </section>
@@ -374,7 +374,20 @@
       <select id="precision-target">
         <option value="seek">再生位置</option><option value="a">A（開始）</option>
         <option value="b">B（終了）</option><option value="shift">区間全体（長さを維持）</option>
+        <option value="marker">目印</option>
       </select>
+      <div id="precision-markers" hidden>
+        <label for="precision-marker-select">編集する目印</label>
+        <select id="precision-marker-select"></select>
+        <div class="precision-marker-actions">
+          <button type="button" id="precision-marker-prev">前の目印へ</button>
+          <button type="button" id="precision-marker-next">次の目印へ</button>
+          <button type="button" id="precision-marker-jump">選択位置へ</button>
+          <button type="button" id="precision-marker-remove">選択を削除</button>
+          <button type="button" id="precision-marker-loop">前後の目印をA/Bに</button>
+          <button type="button" id="precision-marker-undo">目印編集を元に戻す</button>
+        </div>
+      </div>
       <label for="precision-time">時刻（分:秒 または 秒）</label>
       <input id="precision-time" type="text" inputmode="decimal" autocomplete="off">
       <label for="precision-sample">サンプル番号</label>
