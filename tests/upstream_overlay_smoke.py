@@ -91,7 +91,11 @@ try:
       assert page.locator("#granular-range").count()==0
       page.locator("#granular-speed-label").click(button="right")
       assert page.locator("#fw-unit-snap-menu [aria-checked='true']").inner_text()=="±2倍"
-      assert page.locator("#fw-unit-snap-menu button").all_text_contents()==["±1倍","±2倍","±4倍","±8倍"]
+      assert page.locator("#fw-unit-snap-menu [role='menuitemradio']").all_text_contents()==["±1倍","±2倍","±4倍","±8倍"]
+      assert page.locator("#fw-unit-snap-menu [role='menuitem']").all_text_contents()==["速度を1倍に戻す"]
+      page.keyboard.press("Escape")
+      page.locator("#granular-pitch-label").click(button="right")
+      assert page.locator("#fw-unit-snap-menu [role='menuitem']").all_text_contents()==["音程を0半音に戻す"]
       page.keyboard.press("Escape")
       # The Playwright browser can suppress AudioWorklet addModule; native
       # actual Chrome worklet proof is separately covered by lab-live-smoke.test.mjs.
