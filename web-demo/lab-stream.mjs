@@ -2,6 +2,7 @@
 // The existing model DSP renders bounded chunks in a module Worker. Its PCM
 // feeds the persistent source-time Worklet, which alone advances playback.
 import {createSourcePCMBridge} from "./source-pcm-bridge.mjs";
+import {createAudioOutputLevel} from "./audio-output-level.mjs";
 import {RENDERED_CHUNK_SLOTS} from "./source-pcm-renderer.mjs";
 export const CHUNK_SECONDS=1.5;
 export function requiredSeekChunkCount({totalFrames,sampleRate,speed,
@@ -75,7 +76,7 @@ export function planChunk({totalFrames,sampleRate,speed,startSeconds,startFrame=
     outputStart:crop,outputFrames:central+tail+(wrapRight>0?1:0),
     coreFrames:central,nextSeconds:nextFrame/sampleRate};
 }
-export async function createModelStream({ctx,source,sourceChannels,sampleRate,speed,semitones,model,fftSize,shortFftSize=512,longFftSize=fftSize,referenceWindows,periodCycles=8,jointBackend=null,startSeconds=0,loopStartFrame=0,loopEndFrame=null,loopEnabled=true,onStatus=()=>{},onStarted=()=>{},onFailure=()=>{}}){
+export async function createModelStream({ctx,source,sourceChannels,sampleRate,speed,semitones,model,fftSize,shortFftSize=512,longFftSize=fftSize,referenceWindows,periodCycles=8,jointBackend=null,startSeconds=0,loopStartFrame=0,loopEndFrame=null,loopEnabled=true,outputPreference={volume:100,muted:false},onStatus=()=>{},onStarted=()=>{},onFailure=()=>{}}){
   const totalFrames=source?.sourceFrames??sourceChannels?.[0]?.length;
   const channelCount=source?.channelCount??sourceChannels?.length;
   const duration=totalFrames/sampleRate;
@@ -119,7 +120,7 @@ export async function createModelStream({ctx,source,sourceChannels,sampleRate,sp
   cursorFrame=latestFrame=loopEnabled&&
     (initial<loopStartFrame||initial>=loopEndFrame)?loopStartFrame:initial;
   const worker=new Worker('./lab-processor.worker.mjs',{type:'module'});
-  let bridge=null,master=null;
+  let bridge=null,master=null,outputLevel=null;
   const resolveTransition=(id,value)=>{
     const waiter=transitionWaiters.get(id);
     if(!waiter)return;
@@ -412,7 +413,8 @@ export async function createModelStream({ctx,source,sourceChannels,sampleRate,sp
       sourceSampleRate:sampleRate,speed,startFrame:cursorFrame,
       loopStartFrame,loopEndFrame,loopEnabled,
       processingMode:"worker",pitchSemitones:semitones,onEvent:onBridgeEvent});
-    master=ctx.createGain();master.gain.value=1;
+    // Worker seeks do not use the legacy host master fade.
+    outputLevel=createAudioOutputLevel(ctx,outputPreference);master=outputLevel.node;
     bridge.connect(master);master.connect(ctx.destination);
   }catch(error){worker.terminate();try{master?.disconnect();}catch{}throw error;}
   worker.onmessage=async({data})=>{
@@ -571,7 +573,7 @@ export async function createModelStream({ctx,source,sourceChannels,sampleRate,sp
     pump();
     return promise;
   };
-  return {master,start(){pump();},stop:cleanup,
+  return {master,outputLevel,start(){pump();},stop:cleanup,
     sourcePositionAt(){return latestFrame/sampleRate;},
     seek(frame){return reset(frame,{});},
     updateLoop({a,b,enabled}={}){
