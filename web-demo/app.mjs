@@ -1158,14 +1158,14 @@ function updateEngineInfo(){
 }
 
 function drawAudio(){
-  drawOverviewPeaks($("#wave"),state.overviewPeaks,{source:state.source});
+  drawOverviewPeaks($("#wave"),state.overviewPeaks,{source:state.source,distinguishUnavailable:true});
 }
 async function sampleSourceOverview(source){
   return buildWaveformOverview(source,{
     isSourceCurrent:()=>state.source===source,
     onStart:peaks=>{state.overviewPeaks=peaks;},
     onBins:(start,end,bin)=>{drawAudio();detailWaveEditor?.refreshOverview(start,end,bin);},
-    onComplete:()=>drawAudio()
+    onComplete:()=>{drawAudio();detailWaveEditor?.refreshOverview();}
   });
 }
 let activeWavePointer=null;
