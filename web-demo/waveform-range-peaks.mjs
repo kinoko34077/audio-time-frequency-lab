@@ -81,9 +81,19 @@ export async function readOverviewPeak(source,bin,bins,options){
   return peaks?.[0]??null;
 }
 
+// Shared presentation of unavailable data. A bottom band is not a
+// zero-amplitude waveform; caller supplies its existing source geometry.
+export function drawWaveformUnavailableBand(ctx,left,right,height,ratio,color="#b6a783"){
+  if(!(right>left))return;
+  ctx.fillStyle=color;
+  const band=Math.min(height,Math.max(1,3*ratio));
+  ctx.fillRect(left,height-band,right-left,band);
+}
+
 // Canvas geometry is presentation-only; peak bins stay in source coordinates.
 export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(globalThis.devicePixelRatio||1,2),
-  cssHeight=120,minWidth=240,signalColor="#4ed2b2",emptyColor="#33595f"}={}){
+  cssHeight=120,minWidth=240,signalColor="#4ed2b2",emptyColor="#33595f",
+  distinguishUnavailable=false}={}){
   const width=Math.max(minWidth,Math.round(canvas.getBoundingClientRect().width*ratio));
   const height=Math.max(1,Math.round(cssHeight*ratio));
   if(canvas.width!==width)canvas.width=width;
@@ -95,6 +105,9 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
   const ctx=canvas.getContext("2d");
   ctx.clearRect(0,0,canvas.width,canvas.height);
   if(!summary?.length){
+    if(distinguishUnavailable&&source){
+      drawWaveformUnavailableBand(ctx,0,width,height,ratio);return;
+    }
     ctx.strokeStyle=emptyColor;ctx.lineWidth=ratio;ctx.beginPath();
     ctx.moveTo(0,canvas.height/2);ctx.lineTo(canvas.width,canvas.height/2);
     ctx.stroke();return;
@@ -103,13 +116,16 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
   for(let x=0;x<canvas.width;x++){
     const from=Math.floor(x*summary.length/canvas.width);
     const to=Math.max(from+1,Math.floor((x+1)*summary.length/canvas.width));
-    let lo=1,hi=-1;
+    let lo=1,hi=-1,missing=false;
     for(let i=from;i<to;i++)if(summary[i]){
       lo=Math.min(lo,summary[i][0]);hi=Math.max(hi,summary[i][1]);
-    }
+    }else missing=true;
+    if(distinguishUnavailable&&missing)
+      drawWaveformUnavailableBand(ctx,x,x+1,height,ratio);
     if(lo===1&&hi===-1)continue;
-    ctx.moveTo(x,(1-hi)*canvas.height/2);
-    ctx.lineTo(x,(1-lo)*canvas.height/2);
+    const top=(1-hi)*canvas.height/2,bottom=(1-lo)*canvas.height/2;
+    ctx.moveTo(x,top);
+    ctx.lineTo(x,distinguishUnavailable?Math.max(top+ratio,bottom):bottom);
   }
   ctx.stroke();
 }

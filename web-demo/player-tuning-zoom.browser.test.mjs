@@ -380,7 +380,8 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
       a.className="wave-marker wave-marker-a";b.className="wave-marker wave-marker-b";
       const zoomIn=document.createElement("button"),zoomOut=document.createElement("button"),zoomLabel=document.createElement("output");
       const legend=document.querySelector(".wave-sample-key").cloneNode(true);
-      holder.append(canvas,ruler,a,b,zoomIn,zoomOut,zoomLabel,legend);document.body.append(holder);
+      const status=document.createElement("span");status.className="wave-data-status";
+      holder.append(canvas,ruler,a,b,zoomIn,zoomOut,zoomLabel,legend,status);document.body.append(holder);
       const editor=createPlayerWaveEditor({canvas,wrap:holder,rulerTicks:ticks,
         overviewSelection:document.createElement("div"),markerA:a,markerB:b,
         zoomIn,zoomOut,zoomLabel,getPosition:()=>position,
@@ -455,7 +456,36 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
         samples.silentPoint=hasColor(.5,.5,0)||hasColor(.5,.5,1);
         position=0;editor.refresh(true);
         samples.outsideBlank=!hasColor(.25,.3,0)&&!hasColor(.25,.7,1);
-        return {cases,maxRead,seekCommands,samples};
+        // W9: use actual raster color and aria/read-state, including
+        // failure and a new source recovery, not only a cache flag.
+        const pixel=(fx,fy)=>{
+          const c=canvas.getContext("2d"),x=Math.min(canvas.width-1,Math.max(0,Math.floor(fx*canvas.width))),
+            y=Math.min(canvas.height-1,Math.max(0,Math.floor(fy*canvas.height)));
+          return [...c.getImageData(x,y,1,1).data].slice(0,3);
+        };
+        const isBand=(fx)=>pixel(fx,.992).every((v,i)=>Math.abs(v-[182,167,131][i])<8);
+        const readState=()=>({value:holder.dataset.waveformAvailability,
+          busy:canvas.getAttribute("aria-busy"),text:status.textContent});
+        let finishRead;
+        const failing={sourceFrames:128,channelCount:1,maxReadFrames:32768,overviewPeaks:[],
+          read:()=>new Promise((resolve,reject)=>{finishRead=()=>reject(Error("fixture read failed"));})};
+        position=0;editor.setSource(failing,rate);
+        const loading={...readState(),insideBand:isBand(.75),outsideBand:isBand(.25),
+          insideBg:pixel(.75,.2),outsideBg:pixel(.25,.2)};
+        finishRead();
+        await new Promise(resolve=>setTimeout(resolve,35));
+        const failed={...readState(),insideBand:isBand(.75)};
+        const recovered={sourceFrames:128,channelCount:1,maxReadFrames:32768,overviewPeaks:[],
+          async read(startFrame,frameCount){return {startFrame,channels:[new Float32Array(frameCount)]};}};
+        editor.setSource(recovered,rate);
+        await new Promise(resolve=>setTimeout(resolve,35));
+        editor.refresh(true);
+        const ready={...readState(),insideBand:isBand(.75),outsideBand:isBand(.25),
+          // At this zoom a loaded zero is rendered at the real center line.
+          silent:hasColor(.75,.5,0)};
+        editor.setSource(null,rate);
+        const empty=readState();
+        return {cases,maxRead,seekCommands,samples,availability:{loading,failed,ready,empty}};
       }finally{editor.setSource(null,rate);holder.remove();}
     });
     assert.equal(longRuler.seekCommands,0,"visual zoom does not issue seek");
@@ -466,6 +496,15 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
     assert.ok(sample.span===2&&sample.mode==="samples"&&sample.legend&&sample.label==="2 smp"&&
       sample.pending&&sample.leftPoint&&sample.rightPoint&&sample.leftConnection&&sample.rightConnection&&
       sample.silentPoint&&sample.outsideBlank,"actual stereo sample raster: "+JSON.stringify(sample));
+    const {loading,failed,ready,empty}=longRuler.availability;
+    assert.deepEqual([loading.value,loading.busy,loading.text],["loading","true","波形読込中"]);
+    assert.ok(loading.insideBand&&!loading.outsideBand&&
+      loading.insideBg.some((v,i)=>v!==loading.outsideBg[i]),JSON.stringify(loading));
+    assert.deepEqual([failed.value,failed.busy,failed.text],["unavailable","false","波形未取得"]);
+    assert.ok(failed.insideBand);
+    assert.deepEqual([ready.value,ready.busy,ready.text],["ready","false",""]);
+    assert.ok(!ready.insideBand&&!ready.outsideBand&&ready.silent,JSON.stringify(ready));
+    assert.deepEqual([empty.value,empty.busy,empty.text],["empty","false",""]);
     console.log("S1_LONG_RULER_DOM "+JSON.stringify(longRuler));
   }finally{
     try{
