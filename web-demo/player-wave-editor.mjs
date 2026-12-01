@@ -78,6 +78,7 @@ export function createPlayerWaveEditor({
   let signalNeedsFullPaint=true;
   const signalDirtyRanges=new Map();
   const rulerLabelWidths=[];
+  let markerHalfWidth=null;
   let rate=48000,levels=null,frames=0,spanFrames=rate*8;
   let lastFrame=NaN,lastSpan=NaN,lastWidth=0,lastHeight=0;
   const pointers=new Map();
@@ -158,6 +159,7 @@ export function createPlayerWaveEditor({
     frames=source?.sourceFrames||channels?.[0]?.length||0;
     if(rulerTicks[0]?.parentElement)rulerTicks[0].parentElement.hidden=!frames;
     markerA.hidden=!frames;markerB.hidden=!frames;
+    markerHalfWidth=null;
     levels=channels&&frames?peakHierarchy(channels):null;
     spanFrames=Math.max(2,Math.min(frames,rate*12));
     lastFrame=NaN;lastSpan=NaN;refresh(true);
@@ -669,6 +671,15 @@ export function createPlayerWaveEditor({
       node.hidden=x<0||x>w;
       node.style.left=clamp(x,0,w)+"px";
     }
+    // When badges overlap horizontally, preserve both source anchors but
+    // place B in the next vertical lane. Width is measured only on resize
+    // or first simultaneous visibility, not on every playback frame.
+    if(dimensionsChanged)markerHalfWidth=null;
+    if(!markerA.hidden&&!markerB.hidden&&markerHalfWidth===null)
+      markerHalfWidth=((markerA.offsetWidth||0)+(markerB.offsetWidth||0))/2;
+    const overlap=!markerA.hidden&&!markerB.hidden&&Math.abs(xA-xB)<(markerHalfWidth||0);
+    const overlapValue=String(overlap);
+    if(wrap.dataset.abOverlap!==overlapValue)wrap.dataset.abOverlap=overlapValue;
     const overview=overviewSelection;
     overview.style.left=100*a/frames+"%";
     overview.style.width=100*(b-a)/frames+"%";
@@ -707,6 +718,18 @@ export function createPlayerWaveEditor({
   function pos(e){
     const r=canvas.getBoundingClientRect();
     return clamp(e.clientX-r.left,0,r.width);
+  }
+  function markerHit(e){
+    // The displayed badges (not the entire vertical strip) own endpoint
+    // editing. The canvas still owns pointer capture, including touch.
+    for(const [edge,node] of [["a",markerA],["b",markerB]]){
+      if(node.hidden||!node.getBoundingClientRect)continue;
+      const r=node.getBoundingClientRect();
+      if(r.width>0&&r.height>0&&e.clientX>=r.left&&e.clientX<=r.right&&
+         e.clientY>=r.top&&e.clientY<r.bottom)
+        return {edge,offset:e.clientX-(r.left+r.width/2)};
+    }
+    return null;
   }
   function endGesture(id,reason="release"){
     const ending=gesture;
@@ -772,11 +795,9 @@ export function createPlayerWaveEditor({
         moved:false,idleTimer:null,midpointFrame:0,pendingMid:NaN};
       wrap.dataset.interaction="pinch";e.preventDefault();return;
     }
-    const c=center(),w=canvas.clientWidth,{a,b}=onAB();
-    const distanceA=Math.abs(boundsToX(a,c,w)-x),distanceB=Math.abs(boundsToX(b,c,w)-x);
-    const target=Math.min(distanceA,distanceB)<=24?(distanceA<=distanceB?"a":"b"):"pan";
-    if(target!=="pan")onScrubMotion(0,"cancel");
-    gesture={type:target,id:e.pointerId,x,frame:c,moved:false,
+    const c=center(),hit=markerHit(e),target=hit?.edge||"pan";
+    if(hit)onScrubMotion(0,"cancel");
+    gesture={type:target,id:e.pointerId,x,frame:c,moved:false,grabOffset:hit?.offset||0,
       lastSeekFrame:c,lastMoveTime:performance.now(),lastMovedAt:-Infinity,
       velocity:0,idleTimer:null};
     wrap.dataset.interaction=target;
@@ -836,7 +857,7 @@ export function createPlayerWaveEditor({
       onScrubMotion(value,"move",next);
       onPosition(next/rate,{start:false,scrub:true});
     }else{
-      const pointerFrame=clamp(Math.round(center()+(pos(e)/canvas.clientWidth-.5)*spanFrames),0,frames);
+      const pointerFrame=clamp(Math.round(center()+((pos(e)-gesture.grabOffset)/canvas.clientWidth-.5)*spanFrames),0,frames);
       // The shared A/B owner reconciles crossed handles atomically.
       // Do not pin A to old B-1 (or B to old A+1): dragging the user's
       // chosen handle beyond its peer must move that peer automatically.
