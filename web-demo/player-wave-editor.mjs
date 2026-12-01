@@ -629,10 +629,7 @@ export function createPlayerWaveEditor({
         if(!value){tick.removeAttribute("data-source-frame");continue;}
         tick.dataset.sourceFrame=String(value.frame);
         tick.style.left=100*value.fraction+"%";
-        // The tick anchor stays exact; only the label's alignment changes
-        // near the edges so the text does not fall outside the waveform.
-        tick.style.transform=value.fraction<.1?"none":
-          value.fraction>.9?"translateX(-100%)":"translateX(-50%)";
+        // One fixed label anchor; the ruler clips the viewport edges.
       }
       for(const tick of ticks){
         const x=boundsToX(tick.frame,c,width);
