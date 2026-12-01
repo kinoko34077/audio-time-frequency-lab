@@ -130,7 +130,7 @@ export function createPlayerWaveEditor({
       onScrubMotion(releaseScrubSpeed(gesture.velocity??0,elapsed),"release");
     }else onScrubMotion(0,"cancel");
   }
-  const center=()=>clamp(Math.round(getPosition()*rate),0,Math.max(0,frames-1));
+  const center=(seconds=getPosition())=>clamp(Math.round(seconds*rate),0,Math.max(0,frames-1));
   function markSignalDirty(key,start,end){
     if(Number.isFinite(start)&&Number.isFinite(end)&&end>start)
       signalDirtyRanges.set(key,[start,end]);
@@ -554,9 +554,11 @@ export function createPlayerWaveEditor({
     }
     return true;
   }
-  function refresh(force=false){
+  function refresh(force=false,displaySeconds){
     if(!frames||!canvas.isConnected||!canvas.clientWidth)return;
-    const c=center(),w=canvas.clientWidth,h=canvas.clientHeight;
+    // An app-owned paint passes its already sampled display clock. Local
+    // gesture/standalone refreshes still use the existing position getter.
+    const c=center(displaySeconds),w=canvas.clientWidth,h=canvas.clientHeight;
     // Already invoked once per browser RAF by app.mjs. The former 32ms
     // throttle added an avoidable 30Hz stair-step to a 60Hz playhead.
     // A subpixel source movement does not alter the visible waveform; still
