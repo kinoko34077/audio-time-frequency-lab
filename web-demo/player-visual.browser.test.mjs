@@ -123,7 +123,8 @@ async function layoutEvidence(page,tag){
           .map(element=>{
             const frame=Number(element.dataset.sourceFrame);
             const expected=canvas.left+canvas.width*(.5+(frame-center)/span);
-            const actual=ruler.left+Number.parseFloat(getComputedStyle(element).left);
+            const bounds=element.getBoundingClientRect();
+            const actual=bounds.left+bounds.width/2;
             return Math.round(Math.abs(actual-expected)*100)/100;
           });
       })(),
@@ -549,7 +550,7 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
       const c=document.querySelector("#wave-detail");
       return {center:Number(c.getAttribute("aria-valuenow")),span:Number(c.getAttribute("data-span-frames")),
         ticks:[...document.querySelectorAll(".wave-detail-ruler [data-source-frame]")]
-          .map(t=>({frame:Number(t.dataset.sourceFrame),label:t.textContent,left:parseFloat(t.style.left)}))};
+          .map(t=>{const box=t.getBoundingClientRect();return {frame:Number(t.dataset.sourceFrame),label:t.textContent,left:parseFloat(t.style.left),centerX:box.left+box.width/2,width:box.width};}),canvasWidth:c.getBoundingClientRect().width,canvasLeft:c.getBoundingClientRect().left};
     });
     const tickBefore=await readTicks();
     await mobile.focus("#wave-detail");
@@ -562,6 +563,12 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     for(const before of sameTicks){
       const after=tickAfter.ticks.find(t=>t.frame===before.frame);
       assert.equal(after.label,before.label);
+      assert.ok(Math.abs(before.centerX-tickBefore.canvasLeft-tickBefore.canvasWidth*before.left/100)<1.5,
+        "real label box midpoint must stay on the source coordinate before seek");
+      assert.ok(Math.abs(after.centerX-tickAfter.canvasLeft-tickAfter.canvasWidth*after.left/100)<1.5,
+        "real label box midpoint must stay on the source coordinate after seek");
+      assert.ok(Math.abs(after.centerX-before.centerX+tickAfter.canvasWidth*(tickAfter.center-tickBefore.center)/tickBefore.span)<1.5,
+        "actual label must move continuously with the source tick");
       assert.ok(Math.abs(after.left-before.left+100*(tickAfter.center-tickBefore.center)/tickBefore.span)<.01,
         "fixed source tick follows waveform during seek");
     }

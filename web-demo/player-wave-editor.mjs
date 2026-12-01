@@ -5,17 +5,11 @@
 // or proprietary UI imagery are copied.
 import {scrubSpeed,releaseScrubSpeed} from "./scrub-kinetics.mjs";
 import {bindPressRepeat} from "./press-repeat.mjs";
+import {formatSourceTime} from "./player-display-clock.mjs";
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const DETAIL_READ_FRAMES=32_768;
 const DETAIL_MAX_READS=64;
 const DETAIL_MAX_CACHE_LEVELS=8;
-const timestamp=(seconds,precision=2)=>{
-  const value=Math.max(0,seconds),unit=10**precision;
-  const rounded=Math.round(value*unit)/unit;
-  const minutes=Math.floor(rounded/60);
-  const remainder=(rounded-minutes*60).toFixed(precision);
-  return minutes+":"+remainder.padStart(precision+3,"0");
-};
 // Source-anchored time grid: choose a stable interval for the current zoom,
 // then move the actual frame positions through the viewport. Never rewrite
 // floating labels at fixed quarter-screen coordinates.
@@ -35,7 +29,7 @@ export function sourceRulerTicks(centerFrame,spanFrames,sourceFrames,rate,capaci
   const precision=Math.max(2,Math.min(8,Math.ceil(-Math.log10(step/rate))));
   const ticks=[];
   for(let frame=first;frame<=last&&ticks.length<capacity;frame+=step){
-    ticks.push({frame,fraction:(frame-start)/spanFrames,label:timestamp(frame/rate,precision)});
+    ticks.push({frame,fraction:(frame-start)/spanFrames,label:formatSourceTime(frame/rate,precision)});
   }
   return ticks;
 }
@@ -635,10 +629,7 @@ export function createPlayerWaveEditor({
         if(!value){tick.removeAttribute("data-source-frame");continue;}
         tick.dataset.sourceFrame=String(value.frame);
         tick.style.left=100*value.fraction+"%";
-        // The tick anchor stays exact; only the label's alignment changes
-        // near the edges so the text does not fall outside the waveform.
-        tick.style.transform=value.fraction<.1?"none":
-          value.fraction>.9?"translateX(-100%)":"translateX(-50%)";
+        // One fixed label anchor; the ruler clips the viewport edges.
       }
       for(const tick of ticks){
         const x=boundsToX(tick.frame,c,width);
@@ -660,7 +651,7 @@ export function createPlayerWaveEditor({
     zoomLabel.textContent=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":"ms "+Math.round(spanFrames/rate*1000);
     canvas.setAttribute("aria-valuemax",String(Math.max(0,frames-1)));
     canvas.setAttribute("aria-valuenow",String(c));
-    canvas.setAttribute("aria-valuetext",timestamp(c/rate));
+    canvas.setAttribute("aria-valuetext",formatSourceTime(c/rate,2));
   }
   function refreshOverview(startFrame=null,endFrame=null,bin=null){
     // Overview bins only feed the fallback renderer at very wide zoom. While
