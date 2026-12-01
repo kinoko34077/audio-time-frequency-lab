@@ -1300,8 +1300,10 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     await setBounds(0,last);
     // Precision entry is transient and edits a draft, never the active
     // source/loop until Apply. Reuse the actual touch and native controls.
-    await page.click("#elapsed");
+    await page.click("#position-options");
     await page.waitForSelector("#source-precision[open]");
+    assert.equal(await page.$eval("#source-precision",el=>el.matches(":modal")),false);
+    assert.equal(await page.$eval("#play-main",el=>{el.scrollIntoView({block:"nearest"});const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true,"inline editor must not make playback inert");
     const beforePrecision=await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow"));
     const typePrecision=async(selector,value)=>page.$eval(selector,(el,value)=>{
       el.value=String(value);el.dispatchEvent(new Event("input",{bubbles:true}));
@@ -1312,22 +1314,22 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     assert.equal(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")),beforePrecision);
     await page.click("#precision-apply");
     await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="48001");
-    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await page.click("#position-options");await page.waitForSelector("#source-precision[open]");
     await page.select("#precision-target","a");
     await typePrecision("#precision-time","0:01.000");
     await page.click("#precision-apply");
     assert.equal((await bounds())[0],48000);
-    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await page.click("#position-options");await page.waitForSelector("#source-precision[open]");
     await page.select("#precision-target","b");
     await typePrecision("#precision-sample",48001);
     await page.click("#precision-apply");
     assert.deepEqual(await bounds(),[48000,48001]);
-    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await page.click("#position-options");await page.waitForSelector("#source-precision[open]");
     await page.select("#precision-target","shift");
     await typePrecision("#precision-sample",last-1);
     await page.click("#precision-apply");
     assert.deepEqual(await bounds(),[last-1,last]);
-    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await page.click("#position-options");await page.waitForSelector("#source-precision[open]");
     await typePrecision("#precision-time","1:60");
     assert.equal(await page.$eval("#precision-apply",el=>el.disabled),true);
     await page.click("#precision-cancel");
@@ -1336,12 +1338,12 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     // W10: one visible precision surface for exact marker selection and
     // edits. Existing Mark taps and long press remain the primary shortcuts.
     const goFrame=async frame=>{
-      await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+      await page.click("#position-options");await page.waitForSelector("#source-precision[open]");
       await typePrecision("#precision-sample",frame);await page.click("#precision-apply");
       await page.waitForFunction(frame=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))===frame,{},frame);
     };
     const openMarkers=async()=>{
-      await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+      await page.click("#position-options");await page.waitForSelector("#source-precision[open]");
       await page.select("#precision-target","marker");
     };
     const markerValues=()=>page.$eval("#precision-marker-select",el=>Array.from(el.options,option=>Number(option.value)));
@@ -1366,9 +1368,9 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     // Native dialog close events can arrive after an immediate reopen.
     // Exercise that ordering in one browser task, then use real controls.
     await page.evaluate(()=>{
-      document.querySelector("#elapsed").click();
+      document.querySelector("#position-options").click();
       document.querySelector("#precision-cancel").click();
-      document.querySelector("#elapsed").click();
+      document.querySelector("#position-options").click();
     });
     await page.waitForSelector("#source-precision[open]");
     await page.evaluate(()=>new Promise(requestAnimationFrame));
@@ -1400,7 +1402,7 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     await page.click("#precision-marker-prev");
     await page.evaluate(()=>new Promise(requestAnimationFrame));
     const afterPrev=await page.evaluate(()=>({
-      open:document.querySelector("#source-precision").open,
+      open:document.querySelector("#source-precision").hasAttribute("open"),
       frame:document.querySelector("#wave-detail").getAttribute("aria-valuenow"),
       info:document.querySelector("#precision-info").textContent,
       transport:document.querySelector("#rt-telemetry").dataset.pcmTransport||""

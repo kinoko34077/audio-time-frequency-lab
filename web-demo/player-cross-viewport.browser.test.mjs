@@ -339,14 +339,14 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         // Real pointer interaction, signed 4th-place change, cancel and
         // no-op open must preserve the existing canonical value.
         await page.$eval("#granular-speed-value",el=>el.scrollIntoView({block:"center"}));
-        await (profile.touch?page.tap("#granular-speed-value"):page.click("#granular-speed-value"));
+        await page.focus("#granular-speed-value");await page.keyboard.press("Alt+ArrowDown");
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
         assert.equal(await page.$eval("#vr-wheel-overlay",el=>
           el.querySelectorAll(".vr-wheel-track").length),6);
         await page.click("[data-wheel-done]");
         assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
-        await (profile.touch?page.tap("#granular-pitch-value"):page.click("#granular-pitch-value"));
+        await page.focus("#granular-pitch-value");await page.keyboard.press("Alt+ArrowDown");
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         await new Promise(resolve=>setTimeout(resolve,80));
         await page.$eval('.vr-wheel-track[data-wheel-place="-4"]',el=>el.focus());
@@ -355,7 +355,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         await page.click("button[data-wheel-cancel]");
         await page.waitForFunction(()=>document.querySelector("#vr-wheel-overlay").hidden);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
-        await (profile.touch?page.tap("#granular-pitch-value"):page.click("#granular-pitch-value"));
+        await page.focus("#granular-pitch-value");await page.keyboard.press("Alt+ArrowDown");
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         await new Promise(resolve=>setTimeout(resolve,80));
         await page.$eval('.vr-wheel-track[data-wheel-place="-4"]',el=>el.focus());
@@ -365,6 +365,8 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         // Direct keyboard editing remains available for exact values beyond
         // a particular wheel display precision; restore the existing fixture.
         await page.focus("#granular-pitch-value");
+        await page.keyboard.press("Enter");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.readOnly),false);
         await page.keyboard.down("Control");
         try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
         await page.keyboard.type("7.1234");
@@ -377,7 +379,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           const p=document.querySelector("#granular-pitch-value");
           p.value="-7.123456789012";p.dispatchEvent(new Event("change",{bubbles:true}));
         });
-        await (profile.touch?page.tap("#granular-pitch-value"):page.click("#granular-pitch-value"));
+        await page.focus("#granular-pitch-value");await page.keyboard.press("Alt+ArrowDown");
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         const precision=await page.$eval(".vr-wheel-columns",el=>{
           const tracks=[...el.querySelectorAll(".vr-wheel-track")];
@@ -397,6 +399,13 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         });
         console.log("U04_SHARED_WHEEL "+JSON.stringify({profile:profile.name,
           speed:"-1.237",pitch:"7.1234",cancel:true,commit:true,exactInput:true,precision}));
+        assert.equal(await page.$eval("#player-volume",el=>el.closest(".header")!==null),true);
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.readOnly),true);
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.readOnly),true);
+        await page.click("#granular-pitch-value",{button:"right"});
+        await page.waitForSelector("#fw-unit-snap-menu:not([hidden])");
+        assert.ok(await page.$eval("#fw-unit-snap-menu",el=>el.textContent.includes("音程を0半音に戻す")));
+        await page.keyboard.press("Escape");
         // The old visible range select is gone; the speed label and exact
         // value use the same menu as inherited snap controls.
         assert.ok(geometry.speedLabel.width<=34,"range selector must not reserve label width");
