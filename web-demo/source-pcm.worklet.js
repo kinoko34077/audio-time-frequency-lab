@@ -282,7 +282,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           // A cold loop jump can leave less than one polling interval of PCM.
           // Send after ACK so the host observes the new refill generation first.
           if(this.running&&st.sourceFrame!==previousFrame)
-            this.request(this.renderer.needsSourceWindow(4096));
+            this.request(this.renderer.needsSourceWindow(4096,this.synth?.sourceContext));
           return;
         }
         if(m.type!=="command")return;
@@ -439,7 +439,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
     }
     if(this.blocks%8===0){
       if(this.processingMode!=="worker")
-        this.request(this.renderer.needsSourceWindow(4096));
+        this.request(this.renderer.needsSourceWindow(4096,this.synth?.sourceContext));
       const state=this.renderer.timeline.state;
       const stats=this.renderer.statistics;
       this.port.postMessage({

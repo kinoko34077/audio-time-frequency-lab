@@ -250,6 +250,7 @@ export function createSpectralTimePitch({
     }
   }
   return {
+    sourceContext:Object.freeze({centerAhead:half,before:half,after:half+H/2+1}),
     get state(){return {pitchSemitones:pitch,pitchRatio:ratio,
       pitchRevision:revision,outputFrames,algorithm:phaseLock?
         "phase-vocoder-peak-locked":"stft-phase-coherent"};},

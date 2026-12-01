@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createSourcePCMRenderer,chooseSourceWindowStart,SOURCE_WINDOW_FRAMES,SOURCE_WINDOW_SLOTS} from "./source-pcm-renderer.mjs";
+import {createSpectralTimePitch} from "./source-spectral.mjs";
 
 const mk=(source,opts={})=>{
   const channels=source.map(a=>Float32Array.from(a));
@@ -1198,4 +1199,52 @@ test("atomic loop pinning preserves the current moving window in a full cache",(
   assert.equal(p.timeline.state.sourceFrame,100000);
   assert.equal(block(p).missing,0);
   assert.ok(p.statistics.windowCount<=4);
+});
+
+test("spectral prefetch protects analysis context under measured refill latency",()=>{
+  const rate=44100,frames=4763567,boundary=3323895;
+  function simulate(aware){
+    const p=createSourcePCMRenderer({sourceFrames:frames,sourceSampleRate:rate,
+      outputSampleRate:rate,channelCount:2,startFrame:3321899-1249,speed:.61,
+      loopStartFrame:3297617,loopEndFrame:3790575,loopEnabled:true});
+    const install=start=>p.installWindow(start,[new Float32Array(65536).fill(.2),
+      new Float32Array(65536).fill(.2)]);
+    install(boundary-65536);
+    const model=createSpectralTimePitch({sourceSampleRate:rate,outputSampleRate:rate,
+      channelCount:2,pitchSemitones:3.6,phaseLock:true});
+    let pending=null,requestAt=null;
+    for(let i=0;i<40;i++){
+      if(pending&&i===pending.due){
+        install(chooseSourceWindowStart(pending.frame,frames,65536,.61));
+        pending=null;
+      }
+      if(i%8===0&&!pending){
+        const frame=p.needsSourceWindow(4096,aware?model.sourceContext:null);
+        if(frame!==null){requestAt??=i;pending={frame,due:i+7};}
+      }
+      p.renderSpectral([new Float32Array(128),new Float32Array(128)],model);
+    }
+    return {missing:p.statistics.missingFrames,requestAt};
+  }
+  const old=simulate(false),fixed=simulate(true);
+  assert.ok(old.missing>0,JSON.stringify(old));
+  assert.equal(fixed.missing,0,JSON.stringify(fixed));
+  assert.ok(fixed.requestAt<old.requestAt);
+  console.log("PV_PREFETCH_LATENCY",JSON.stringify({old,fixed}));
+});
+test("spectral prefetch detects holes, reverse, freeze and wrapped context",()=>{
+  const context=createSpectralTimePitch({sourceSampleRate:48000,outputSampleRate:48000}).sourceContext;
+  const p=createSourcePCMRenderer({sourceFrames:100000,sourceSampleRate:48000,outputSampleRate:48000,
+    speed:1,startFrame:10000});
+  p.installWindow(0,[new Float32Array(11000)]);
+  p.installWindow(12000,[new Float32Array(18000)]);
+  assert.equal(p.needsSourceWindow(4096),null);
+  assert.equal(p.needsSourceWindow(4096,context),11000);
+  p.timeline.setSpeed(-1);p.timeline.seek(14000);
+  assert.equal(p.needsSourceWindow(4096,context),11999);
+  p.timeline.setSpeed(0);p.timeline.seek(10900);
+  assert.equal(p.needsSourceWindow(4096,context),11000);
+  p.timeline.setLoopConfiguration(10000,14000,true);p.timeline.setSpeed(1);
+  p.timeline.seek(13800);
+  assert.equal(p.needsSourceWindow(4096,context),11000);
 });
