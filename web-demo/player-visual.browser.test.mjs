@@ -143,6 +143,16 @@ async function layoutEvidence(page,tag){
           !document.querySelector("#duration").closest(".wave-detail-wrap")&&
           clock.top>=waveform.top+waveform.height*.72&&clock.bottom<=waveform.bottom;
       })(),
+      displayProjection:(()=>{
+        const head=parseFloat(document.querySelector("#playhead").style.left);
+        const wave=document.querySelector("#wave-detail");
+        const frame=Number(wave.getAttribute("aria-valuenow"));
+        const max=Number(wave.getAttribute("aria-valuemax"));
+        const read=selector=>{const [minutes,seconds]=document.querySelector(selector).textContent.split(":").map(Number);return minutes*60+seconds;};
+        const length=read("#duration"),elapsed=read("#elapsed");
+        return {frameError:Math.abs(frame-Math.min(max,Math.round((max+1)*head/100))),
+          timeError:Math.abs(elapsed-length*head/100)};
+      })(),
       overviewClock:(()=>{
         const wrap=document.querySelector(".wave-wrap").getBoundingClientRect();
         const bounds=document.querySelector(".overview-time-bounds");
@@ -281,6 +291,8 @@ async function layoutEvidence(page,tag){
   assert.equal(value.markerBelowRuler.fits,true,
     "A/B markers begin just below the compact ruler: "+JSON.stringify(value.markerBelowRuler));
   assert.equal(value.clockAtBottom,true,"only current position belongs to the detailed waveform clock");
+  assert.ok(value.displayProjection.frameError<=1&&value.displayProjection.timeError<=.051,
+    "one display projection for detail center, elapsed and overview: "+JSON.stringify(value.displayProjection));
   assert.ok(value.overviewClock.inside&&value.overviewClock.transparent&&value.overviewClock.disjoint&&
     value.overviewClock.start==="0:00.0",
     "full-source start/end stay inside the overview without intercepting seeks: "+JSON.stringify(value.overviewClock));
