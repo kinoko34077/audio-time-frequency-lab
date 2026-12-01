@@ -7,6 +7,7 @@ import {scrubSpeed,releaseScrubSpeed} from "./scrub-kinetics.mjs";
 import {bindPressRepeat} from "./press-repeat.mjs";
 import {formatSourceTime} from "./player-display-clock.mjs";
 import {drawWaveformUnavailableBand} from "./waveform-range-peaks.mjs";
+import {keyboardSourceFrame} from "./source-timeline.mjs";
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const DETAIL_READ_FRAMES=32_768;
 const DETAIL_MAX_READS=64;
@@ -1003,20 +1004,15 @@ export function createPlayerWaveEditor({
     }
   },{passive:false});
   canvas.addEventListener("keydown",e=>{
-    if(!frames)return;
+    if(!frames||e.ctrlKey||e.metaKey||e.altKey)return;
+    const factor=e.key==="+"||e.key==="="? .5:e.key==="-"?2:null;
+    const next=keyboardSourceFrame(e.key,center(),frames,e.shiftKey?spanFrames/5:rate/10);
+    if(factor===null&&next===null)return;
     if(hover){hover=null;onHoverEnd(false);}
     onScrubMotion(0,"cancel");
-    if(e.key==="+"||e.key==="="){zoom(.5);e.preventDefault();return;}
-    if(e.key==="-"){zoom(2);e.preventDefault();return;}
-    let next=null;
-    const step=Math.max(1,Math.round(e.shiftKey?spanFrames/5:rate/10));
-    if(e.key==="ArrowLeft")next=center()-step;
-    if(e.key==="ArrowRight")next=center()+step;
-    if(e.key==="Home")next=0;
-    if(e.key==="End")next=frames-1;
-    if(next===null)return;
     e.preventDefault();
-    onPosition(clamp(next,0,frames-1)/rate,{start:false});
+    if(factor!==null){zoom(factor);return;}
+    onPosition(next/rate,{start:false});
     refresh(true);
   });
   function bindZoomButton(button,direction){
