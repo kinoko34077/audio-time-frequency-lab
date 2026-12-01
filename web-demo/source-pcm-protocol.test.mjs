@@ -297,7 +297,7 @@ test("cold PV loop jump prefetches after ACK before the next periodic poll",()=>
     const request=events.findIndex(m=>m.type==="need-window");
     const rendered=events.findIndex(m=>m.type==="render-applied"&&m.requestId===3);
     assert.ok(ack>=0&&request>ack&&rendered>request,"ACK then refill then render");
-    assert.equal(events[request].frame,52096);
+    assert.equal(events[request].frame,49152,"request the first uncovered analysis frame");
     assert.equal(events.filter(m=>m.type==="error").length,0);
   }
 });
@@ -332,8 +332,16 @@ test("PV same-direction speed edits preserve delayed source refills",()=>{
     seen=messages.length;
   }
   assert.equal(p.renderer.statistics.missingFrames,0);
-  assert.equal(messages.filter(m=>m.type==="need-window").length,2);
-  assert.equal(messages.filter(m=>m.type==="window-accepted").length,3);
+  const requests=messages.filter(m=>m.type==="need-window");
+  const accepts=messages.filter(m=>m.type==="window-accepted");
+  assert.equal(requests.length,3,"analysis-aware lookahead starts one additional future refill");
+  assert.equal(accepts.length,1+requests.length-pending.length);
+  assert.ok(pending.length<=1,"one in-flight refill remains bounded");
+  let coveredEnd=chooseSourceWindowStart(startFrame,sourceFrames,65536,6)+65536;
+  for(const request of requests){
+    assert.equal(request.frame,coveredEnd,"no duplicate refill of already covered PCM");
+    coveredEnd=chooseSourceWindowStart(request.frame,sourceFrames,65536,6)+65536;
+  }
   assert.equal(messages.filter(m=>m.type==="error").length,0);
   assert.ok(messages.filter(m=>m.type==="command-accepted"&&m.op==="speed")
     .every(m=>m.refillInvalidated===false));
