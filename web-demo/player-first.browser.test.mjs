@@ -12,6 +12,41 @@ const siteRoot=path.resolve(process.env.AUDIO_LAB_TEST_SITE||"_site");
 const python=process.env.PYTHON_BIN||
   (process.platform==="win32"?"python":"python3");
 
+// Check actual paint geometry during an already-running transport test,
+// not only its internal source frame or a separate stationary mock.
+async function samplePlaybackProjection(page,label,count){
+  const rows=await page.evaluate(async count=>{
+    const rows=[];
+    const readTime=selector=>{
+      const [m,s]=document.querySelector(selector).textContent.split(":").map(Number);
+      return m*60+s;
+    };
+    for(let i=0;i<count;i++){
+      await new Promise(requestAnimationFrame);
+      const detail=document.querySelector("#wave-detail"),overview=document.querySelector("#wave"),
+        head=document.querySelector("#playhead");
+      const c=detail.getBoundingClientRect(),o=overview.getBoundingClientRect(),h=head.getBoundingClientRect();
+      const frame=Number(detail.getAttribute("aria-valuenow")),max=Number(detail.getAttribute("aria-valuemax")),
+        span=Number(detail.dataset.spanFrames),fraction=parseFloat(head.style.left)/100;
+      const ticks=[...document.querySelectorAll(".wave-detail-ruler [data-source-frame]")];
+      const errors=ticks.map(t=>{
+        const r=t.getBoundingClientRect();
+        return Math.abs(r.left+r.width/2-c.left-c.width*(.5+(Number(t.dataset.sourceFrame)-frame)/span));
+      });
+      rows.push({frame,speed:Number(document.querySelector("#granular-optin-status").dataset.renderSpeed),
+        frameError:Math.abs(frame-Math.min(max,Math.round((max+1)*fraction))),
+        headError:Math.abs(h.left+h.width/2-o.left-o.width*fraction),
+        clockError:Math.abs(readTime("#elapsed")-readTime("#duration")*fraction),
+        rulerError:Math.max(0,...errors),ticks:ticks.length});
+    }
+    return rows;
+  },count);
+  assert.ok(rows.every(r=>r.frameError<=1&&r.headError<=1.5&&r.clockError<=.051&&
+    r.rulerError<=1.5&&r.ticks>0),label+" projection: "+JSON.stringify(rows));
+  console.log("S1_REAL_PLAYBACK_PROJECTION "+JSON.stringify({label,rows}));
+  return rows;
+}
+
 test("R4 default page: play recorded song, set precise A/B and speed/pitch, open settings without reset",async()=>{
   const port=18771;
   const server=spawn(python,["-m","http.server",String(port),"--bind","127.0.0.1"],{
@@ -128,6 +163,8 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
               ?.dataset.renderSpeed===String(speed)&&
             (speed>0?rendered>before+1000:rendered<before-1000);
         },{timeout:5000},{speed,before});
+        const paint=await samplePlaybackProjection(page,speed>0?"forward":"reverse",4);
+        assert.ok(paint.some(row=>row.speed===speed),"projection measured while signed transport runs");
       }finally{await page.mouse.up();}
       await page.waitForFunction(()=>document.querySelector("#granular-optin-status")
         ?.dataset.renderRunning!=="true",{timeout:5000});
@@ -294,6 +331,9 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
       "browser must visibly update the source-frame head during actual audio: "+
       JSON.stringify(waveDraw));
     console.log("U2_REAL_CANVAS_PAINT "+JSON.stringify(waveDraw));
+    const loopPaint=await samplePlaybackProjection(page,"forward-loop",16);
+    assert.ok(loopPaint.some((row,index)=>index>0&&row.speed>0&&row.frame<loopPaint[index-1].frame),
+      "measure a real forward loop wrap rather than only stationary source geometry: "+JSON.stringify(loopPaint));
     // A previously emitted "playing" warning can outlive actual transport.
     // Exercise real Worklet pause/resume with the stale warning retained.
     await page.evaluate(()=>{
@@ -369,6 +409,11 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
     }));
     assert.deepEqual(renderedLoop,{a:8000,b:12000,enabled:"true"},
       "completion must describe the latest interval in a real output block");
+    await page.waitForFunction(()=>document.querySelector("#granular-optin-status")
+      ?.dataset.renderSpeed==="0",{timeout:5000});
+    const zeroPaint=await samplePlaybackProjection(page,"zero",4);
+    assert.ok(zeroPaint.every(row=>row.speed===0&&Math.abs(row.frame-zeroPaint[0].frame)<=1),
+      "real zero-speed source and projection remain fixed");
     // Voice Memos / AudioStretch interaction: a stationary central head,
     // a separately navigable overview, and zoomed sound under the finger.
     const centerAlignment=await page.$eval(".wave-center-head",el=>{

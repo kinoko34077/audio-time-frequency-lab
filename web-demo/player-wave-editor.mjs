@@ -61,7 +61,7 @@ function peakHierarchy(channels){
   return levels;
 }
 export function createPlayerWaveEditor({
-  canvas,wrap,overviewSelection,markerA,markerB,zoomIn,zoomOut,zoomLabel,
+  canvas,wrap,overviewSelection,overviewViewport=null,markerA,markerB,zoomIn,zoomOut,zoomLabel,
   rulerTicks=[],getMarkers=()=>[],getPosition,onPosition,onStart,onAB,onScrubState,
   onScrubMotion=()=>{},onHoverFrame=()=>false,onHoverEnd=()=>{},
   continuousRefresh=false
@@ -159,6 +159,8 @@ export function createPlayerWaveEditor({
     frames=source?.sourceFrames||channels?.[0]?.length||0;
     if(rulerTicks[0]?.parentElement)rulerTicks[0].parentElement.hidden=!frames;
     markerA.hidden=!frames;markerB.hidden=!frames;
+    wrap.dataset.waveformMode="peaks";
+    if(overviewViewport)overviewViewport.hidden=!frames;
     markerHalfWidth=null;
     levels=channels&&frames?peakHierarchy(channels):null;
     spanFrames=Math.max(2,Math.min(frames,rate*12));
@@ -372,7 +374,13 @@ export function createPlayerWaveEditor({
               if(value>high)high=value;
             }
           }
-          detailBuckets.set(index,low===1&&high===-1?[0,0]:[low,high]);
+          const peak=low===1&&high===-1?[0,0]:[low,high];
+          // At a one-sample bin, retain channel identity from the same
+          // bounded read. The first two entries remain the aggregate peak.
+          // No parallel PCM cache, extra read or synthesized channel.
+          if(blockFrames===1)for(const channel of range.channels)
+            peak.push(channel[offset]);
+          detailBuckets.set(index,peak);
           if(index>=visibleFirstBucket&&index<visibleAfterLastBucket){
             visiblePeaksChanged=true;
             markSignalDirty("detail:"+index,bucketStart,bucketStart+length);
@@ -435,17 +443,14 @@ export function createPlayerWaveEditor({
       }
     });
   }
-  function zoom(factor,pivotX=.5){
+  function zoom(factor){
     if(!frames)return false;
-    const c=center(),anchor=c+(pivotX-.5)*spanFrames;
     const next=clamp(spanFrames*factor,2,Math.max(2,frames));
     if(next===spanFrames)return false;
     if(hover){hover=null;onHoverEnd(false);}
+    // All zoom-only actions change magnification around the fixed head,
+    // never the source position. Moving a pinch midpoint remains a scrub.
     spanFrames=next;
-    const relocated=clamp(anchor-(pivotX-.5)*next,0,frames-1);
-    // Zoom centered on the fixed head is a VISUAL change, not a seek.
-    // Avoid resetting active grain synthesis / legacy audio transport.
-    if(Math.abs(relocated-c)>=.5)onPosition(relocated/rate,{start:false});
     lastFrame=NaN;refresh(true);
     return true;
   }
@@ -464,6 +469,48 @@ export function createPlayerWaveEditor({
     return {signal:signalCanvas.getContext("2d"),
       shift:signalShiftCanvas.getContext("2d")};
   }
+  // At one or more CSS pixels per sample, use the actual source samples.
+  // Lines are visual connections between discrete points, not resampled
+  // audio. Missing values break the path and cannot be replaced by peaks.
+  const sampleMode=(width,ratio)=>spanFrames<=width/ratio;
+  function drawExactSamples(context,width,height,c,ratio){
+    const first=Math.max(0,Math.floor(c-spanFrames/2)-1);
+    const last=Math.min(frames-1,Math.ceil(c+spanFrames/2)+1);
+    const buckets=source?detailLevels.get(1):null;
+    const rows=[];
+    for(let frame=first;frame<=last;frame++){
+      const peak=buckets?.get(frame);
+      const values=source?(peak&&peak.length>2?peak.slice(2):null):
+        channels?.map(channel=>channel[frame]);
+      rows.push({x:boundsToX(frame,c,width),values});
+    }
+    const count=Math.min(2,source?.channelCount??channels?.length??
+      Math.max(1,...rows.map(row=>row.values?.length??0)));
+    const dots=width/spanFrames>=4*ratio;
+    const radius=Math.max(1,1.5*ratio);
+    for(let channel=0;channel<count;channel++){
+      const color=channel===0?"#75d9c5":"#8fb8ff";
+      context.strokeStyle=color;context.lineWidth=Math.max(1,ratio);
+      context.beginPath();let connected=false;
+      for(const row of rows){
+        const value=row.values?.[channel];
+        if(!Number.isFinite(value)){connected=false;continue;}
+        const y=height/2-value*height*.40;
+        if(connected)context.lineTo(row.x,y);else context.moveTo(row.x,y);
+        connected=true;
+      }
+      context.stroke();
+      if(!dots)continue;
+      context.fillStyle=color;context.beginPath();
+      for(const row of rows){
+        const value=row.values?.[channel];
+        if(!Number.isFinite(value))continue;
+        const y=height/2-value*height*.40;
+        context.moveTo(row.x+radius,y);context.arc(row.x,y,radius,0,2*Math.PI);
+      }
+      context.fill();
+    }
+  }
   function drawSignal(context,width,height,c,ratio,clipStart=0,clipEnd=width){
     const fromX=clamp(Math.floor(clipStart),0,width);
     const toX=clamp(Math.ceil(clipEnd),fromX,width);
@@ -471,6 +518,10 @@ export function createPlayerWaveEditor({
     context.save();
     context.beginPath();context.rect(fromX,0,toX-fromX,height);context.clip();
     context.clearRect(fromX,0,toX-fromX,height);
+    if(sampleMode(width,ratio)){
+      drawExactSamples(context,width,height,c,ratio);
+      context.restore();return;
+    }
     const start=c-spanFrames/2,samplesPerPixel=spanFrames/width;
     const level=levels&&samplesPerPixel>=256?
       levels.slice().reverse().find(x=>x.block<=samplesPerPixel*1.6)||levels[0]:null;
@@ -506,7 +557,10 @@ export function createPlayerWaveEditor({
     // Resampling the immediately previous raster on every zoom-out frame
     // compounds interpolation blur, even when the cached PCM grid is valid.
     // Keep whole-pixel shifts below for unchanged-span playback only.
-    if(baseChanged||spanChanged||dimensionsChanged||!Number.isFinite(signalFrame)){
+    if(baseChanged||spanChanged||dimensionsChanged||!Number.isFinite(signalFrame)||
+       (sampleMode(width,ratio)&&(positionChanged||signalDirtyRanges.size))){
+      // Sample connections depend on their neighbors; a bounded exact
+      // sample view is cheap to redraw and must never leave stale lines.
       drawSignal(signal,width,height,c,ratio);
       signalFrame=c;signalWidth=width;signalHeight=height;
       signalSpan=spanFrames;signalNeedsFullPaint=false;signalDirtyRanges.clear();
@@ -683,7 +737,22 @@ export function createPlayerWaveEditor({
     const overview=overviewSelection;
     overview.style.left=100*a/frames+"%";
     overview.style.width=100*(b-a)/frames+"%";
-    zoomLabel.textContent=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":"ms "+Math.round(spanFrames/rate*1000);
+    if(overviewViewport){
+      // Use the actual rendered detail center when subpixel raster updates
+      // are coalesced. Clip only to the source; no minimum-width distortion.
+      const start=clamp(lastFrame-spanFrames/2,0,frames);
+      const end=clamp(lastFrame+spanFrames/2,0,frames);
+      overviewViewport.style.left=100*start/frames+"%";
+      overviewViewport.style.width=100*(end-start)/frames+"%";
+      overviewViewport.hidden=false;
+    }
+    const mode=sampleMode(canvas.width,Math.min(devicePixelRatio||1,2))?"samples":"peaks";
+    if(wrap.dataset.waveformMode!==mode)wrap.dataset.waveformMode=mode;
+    const channelMode=(source?.channelCount??channels?.length??1)>1?"stereo":"mono";
+    if(wrap.dataset.waveformChannels!==channelMode)wrap.dataset.waveformChannels=channelMode;
+    zoomLabel.textContent=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":
+      spanFrames/rate>=.001?"ms "+Math.round(spanFrames/rate*1000):
+      Number(spanFrames.toFixed(2))+" smp";
     canvas.setAttribute("aria-valuemax",String(Math.max(0,frames-1)));
     canvas.setAttribute("aria-valuenow",String(c));
     canvas.setAttribute("aria-valuetext",formatSourceTime(c/rate,2));
@@ -881,7 +950,7 @@ export function createPlayerWaveEditor({
     if(hover){hover=null;onHoverEnd(false);}
     e.preventDefault();onScrubMotion(0,"cancel");
     if(e.ctrlKey||e.metaKey){
-      zoom(Math.exp(e.deltaY*.004),pos(e)/canvas.clientWidth);
+      zoom(Math.exp(e.deltaY*.004));
     }else{
       onPosition(clamp(center()+e.deltaY*spanFrames/canvas.clientWidth,0,frames-1)/rate,{start:false});
       refresh(true);

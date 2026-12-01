@@ -12,11 +12,12 @@ function makeDrawingContext(segments,getWidth=()=>320){
       lastPoint=null;
     };
     if(key==="fullClears")return fullClears;
+    if(key==="beginPath")return ()=>{lastPoint=null;};
     if(key==="moveTo")return (x,y)=>{lastPoint={x,y};};
     if(key==="lineTo")return (x,y)=>{
       if(target.strokeStyle==="#75d9c5"&&lastPoint)
-        segments.push({x:lastPoint.x,y1:lastPoint.y,y2:y});
-      lastPoint=null;
+        segments.push({x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
+      lastPoint={x,y};
     };
     return target[key]??(()=>{});
   },
@@ -314,14 +315,23 @@ test("zooming out within cached one-frame peaks repaints the entire current-reso
     assert.equal(reads.length,cachedReadCount,
       "zooming out within the same cached peak resolution must not reread PCM");
     const segments=rasterCanvases[0].segments;
-    assert.ok(segments.some(segment=>segment.x<80),
-      "cached PCM repaints the newly exposed left strip");
-    assert.ok(segments.some(segment=>segment.x>=240),
-      "cached PCM repaints the newly exposed right strip");
-    assert.ok(segments.some(segment=>segment.x>=140&&segment.x<180),
-      "the overlap must also be rasterized from source-coordinate peaks, not a resized prior raster");
-    assert.equal(new Set(segments.map(segment=>segment.x)).size,320,
-      "all in-source output columns use the current span without a recursive raster preview");
+    // One-frame bins now draw the actual consecutive source samples, not
+    // a repeated vertical min/max segment at every output pixel. Inspect
+    // connected geometry over the full viewport, including newly exposed
+    // edges and the overlap, rather than the retired column primitive.
+    const visible=segments.filter(segment=>segment.x2>0&&segment.x<320);
+    const span=editor.spanFrames,center=24000,spacing=320/span;
+    assert.ok(visible.length>=Math.floor(span)&&visible.length<=Math.ceil(span)+2);
+    assert.ok(visible[0].x<=0&&visible.at(-1).x2>=320,
+      "cached PCM covers both newly exposed strips with exact sample connections");
+    for(let i=0;i<visible.length;i++){
+      const segment=visible[i],sourceFrame=center+(segment.x/320-.5)*span;
+      assert.ok(Math.abs(sourceFrame-Math.round(sourceFrame))<1e-8);
+      assert.ok(Math.abs(segment.x2-segment.x-spacing)<1e-8);
+      assert.ok(Math.abs(segment.y1-48)<1e-8&&Math.abs(segment.y2-48)<1e-8);
+      if(i)assert.ok(Math.abs(segment.x-visible[i-1].x2)<1e-8,
+        "no missing or repeated source-sample connection within cached visible PCM");
+    }
   }finally{
     editor?.setSource(null,48_000);
     await waitForReadQuiet(source,reads);

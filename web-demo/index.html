@@ -114,12 +114,13 @@
               <span data-ruler-tick="2"></span><span data-ruler-tick="3"></span>
               <span data-ruler-tick="4"></span>
             </div>
+            <span class="wave-sample-key" aria-label="拡大した原音の左右サンプル"><span>L</span><span>R</span></span>
             <span class="wave-center-head" aria-hidden="true"></span>
             <span id="wave-a-marker" class="wave-marker wave-marker-a" aria-hidden="true" hidden>A</span>
             <span id="wave-b-marker" class="wave-marker wave-marker-b" aria-hidden="true" hidden>B</span>
             <div class="transport"><button type="button" id="elapsed" title="再生位置・A/Bを精密指定" aria-haspopup="dialog" aria-controls="source-precision" disabled>0:00.0</button><span id="wave-hint" class="sr-only">波形を押して移動</span></div>
           </div>
-          <div class="wave-wrap"><div class="wave-overview-plane"><canvas id="wave" role="button" tabindex="0" aria-label="全体波形をタップして位置を移動"></canvas><div id="wave-overview-selection" class="wave-overview-selection" aria-hidden="true"></div><div id="playhead" class="playhead"></div></div><div class="overview-time-bounds"><span id="overview-start" aria-label="音源開始時刻">0:00.0</span><span id="duration" aria-label="音源終了時刻">0:00.0</span></div></div>
+          <div class="wave-wrap"><div class="wave-overview-plane"><canvas id="wave" role="button" tabindex="0" aria-label="全体波形をタップして位置を移動"></canvas><div id="wave-overview-selection" class="wave-overview-selection" aria-hidden="true"></div><div id="wave-overview-viewport" class="wave-overview-viewport" aria-hidden="true" hidden></div><div id="playhead" class="playhead"></div></div><div class="overview-time-bounds"><span id="overview-start" aria-label="音源開始時刻">0:00.0</span><span id="duration" aria-label="音源終了時刻">0:00.0</span></div></div>
         </section>
         <div id="player-actions-slot"><div id="shared-transport">
           <div class="actions">
