@@ -414,7 +414,7 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
     const bTarget=await page.evaluate(({x,y})=>{
       const e=document.elementFromPoint(x,y);
       return {id:e?.id,tag:e?.tagName,cls:e?.className};
-    },{x:bHandle.x,y:editingWave.y+editingWave.height*.5});
+    },{x:bHandle.x,y:bHandle.y});
     assert.equal(bTarget.id,"wave-detail",
       "physical B drag must hit the editable waveform, not an overlapping panel: "+JSON.stringify(bTarget));
     await page.evaluate(()=>{
@@ -427,9 +427,9 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
           captured:wave.hasPointerCapture(event.pointerId)
         }),true);
     });
-    await page.mouse.move(bHandle.x,editingWave.y+editingWave.height*.5);
+    await page.mouse.move(bHandle.x,bHandle.y);
     await page.mouse.down();
-    await page.mouse.move(bHandle.x+55,editingWave.y+editingWave.height*.5,{steps:6});
+    await page.mouse.move(bHandle.x+55,bHandle.y,{steps:6});
     await page.mouse.up();
     try{
       await page.waitForFunction(()=>Number(document.querySelector("#player-loop-b").value)>12000,
@@ -443,7 +443,7 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
           handle:{hidden:handle.hidden,left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom},
           releaseTarget:{id:target?.id,tag:target?.tagName,className:target?.className},
           pointerTrace:window.__r4PointerTrace};
-      },{x:bHandle.x+55,y:editingWave.y+editingWave.height*.5});
+      },{x:bHandle.x+55,y:bHandle.y});
       console.log("R4_AB_DRAG_DIAGNOSTIC",JSON.stringify(diagnostic));
       throw Error("B handle drag did not update the endpoint: "+JSON.stringify(diagnostic)+
         " / "+error.message);
@@ -1219,6 +1219,40 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     const detailTap=await audio();
     assert.equal(detailTap.transport,"","detail tap must not autoplay: "+JSON.stringify(detailTap));
     assert.equal(detailTap.starts,initial.starts);
+    // One-sample A/B remains separately selectable while the ordinary
+    // waveform directly underneath the badges is still a seek surface.
+    const setBounds=async(a,b)=>page.evaluate(({a,b})=>{
+      for(const [edge,value] of [["a",a],["b",b]]){
+        const field=document.querySelector("#player-loop-"+edge);
+        field.value=String(value);field.dispatchEvent(new Event("change",{bubbles:true}));
+      }
+    },{a,b});
+    const bounds=()=>page.evaluate(()=>["a","b"].map(edge=>
+      Number(document.querySelector("#player-loop-"+edge).value)));
+    await setBounds(36000,36001);
+    const overlap=await page.evaluate(()=>{
+      const a=document.querySelector("#wave-a-marker"),b=document.querySelector("#wave-b-marker");
+      const ar=a.getBoundingClientRect(),br=b.getBoundingClientRect(),w=document.querySelector("#wave-detail").getBoundingClientRect();
+      return {visible:!a.hidden&&!b.hidden,separate:ar.bottom<=br.top+.5,
+        a:{x:Math.round(ar.left+ar.width/2),y:Math.round(ar.top+ar.height/2),id:36},
+        b:{x:Math.round(br.left+br.width/2),y:Math.round(br.top+br.height/2),id:37},
+        seek:{x:Math.round(ar.left+ar.width/2),y:Math.round(w.bottom-18),id:38}};
+    });
+    assert.ok(overlap.visible&&overlap.separate,JSON.stringify(overlap));
+    await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[overlap.seek]});
+    await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    assert.deepEqual(await bounds(),[36000,36001],"ordinary seek at same x must not edit A/B");
+    await page.waitForFunction(()=>Math.abs(Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))-36000)<1000);
+    const bPoint=await page.$eval("#wave-b-marker",el=>{
+      const r=el.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2),id:37};
+    });
+    await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[bPoint]});
+    await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...bPoint,x:bPoint.x+32}]});
+    await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    const moved=await bounds();
+    assert.equal(moved[0],36000);assert.ok(moved[1]>36001,JSON.stringify(moved));
+    const last=Number(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuemax")))+1;
+    await setBounds(0,last);
     // A real dragged touch, as opposed to a stationary tap, must still
     // initiate the actual granular PCM output path. This does not change
     // the saved speed/pitch and allows normal DJ-style release kinetics.
