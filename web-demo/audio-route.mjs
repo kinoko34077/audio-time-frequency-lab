@@ -19,7 +19,7 @@ export function createAudioOutputRouter({context,input,createMediaElement,isExte
     throw TypeError("audio output requires a context and input node");
   const directRoute=context.createGain();
   directRoute.gain.value=0;input.connect(directRoute);directRoute.connect(context.destination);
-  let closed=false,playing=false,current=null,route="stopped",reason=null;
+  let closed=false,playing=false,current=null,route="stopped",reason=null,epoch=0;
   const snapshot=()=>Object.freeze({playing,route,reason,mediaAvailable:typeof createMediaElement==="function"&&typeof context.createMediaStreamDestination==="function"});
   const report=(next,why=null)=>{route=next;reason=why;try{onState(snapshot());}catch{}};
   const mute=node=>{if(!node)return;node.gain.cancelScheduledValues(context.currentTime);node.gain.setValueAtTime(0,context.currentTime);};
@@ -45,19 +45,21 @@ export function createAudioOutputRouter({context,input,createMediaElement,isExte
     for(const track of attempt.destination?.stream?.getTracks?.()??[])try{track.stop();}catch{}
     try{attempt.element?.remove?.();}catch{}
   }
-  function pause(why="transport-paused"){
-    if(closed)return snapshot();
-    playing=false;const prior=current;current=null;
+  function stopOutput(why){
+    ++epoch;playing=false;const prior=current;current=null;
     mute(directRoute);release(prior);report("stopped",why);
     return snapshot();
+  }
+  function pause(why="transport-paused"){
+    return closed?snapshot():stopOutput(why);
   }
   function start(){
     if(closed)return Promise.reject(Error("audio output disposed"));
     if(playing)return current?.ready??Promise.resolve(snapshot());
-    playing=true;
+    const token=++epoch;playing=true;
     switchAudioRoute({directRoute},context,false,{idleMediaGain:0});
     report("direct");
-    if(closed||!playing)return Promise.resolve(snapshot());
+    if(closed||!playing||token!==epoch)return Promise.resolve(snapshot());
     if(!snapshot().mediaAvailable){report("direct","media-unavailable");return Promise.resolve(snapshot());}
     const attempt={element:null,destination:null,bridgeRoute:null,listeners:[],ready:null};
     current=attempt;
@@ -71,6 +73,7 @@ export function createAudioOutputRouter({context,input,createMediaElement,isExte
     };
     try{
       attempt.element=createMediaElement();
+      if(!owned(attempt)){release(attempt);return Promise.resolve(snapshot());}
       if(!attempt.element?.play||!attempt.element?.addEventListener||!attempt.element?.removeEventListener)
         throw TypeError("media element unavailable");
       attempt.destination=context.createMediaStreamDestination();
@@ -97,7 +100,7 @@ export function createAudioOutputRouter({context,input,createMediaElement,isExte
     }catch{fail("media-start-failed");return Promise.resolve(snapshot());}
   }
   function dispose(){
-    if(closed)return;pause("disposed");closed=true;
+    if(closed)return;closed=true;stopOutput("disposed");
     try{input.disconnect(directRoute);}catch{}
     directRoute.disconnect();
   }

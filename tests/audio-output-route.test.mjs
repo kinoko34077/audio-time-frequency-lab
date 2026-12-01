@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createAudioOutputRouter,bindAudioMediaSession,switchAudioRoute} from "../web-demo/audio-route.mjs";
 
-function fixture({media=true}={}){
+function fixture({media=true,onState=()=>{}}={}){
   const nodes=[],elements=[];
   const node=()=>{const n={targets:new Set(),gain:{value:1,cancelScheduledValues(){},setTargetAtTime(v){this.value=v;},setValueAtTime(v){this.value=v;}},
     connect(target){this.targets.add(target);return target;},disconnect(target){if(target)this.targets.delete(target);else this.targets.clear();}};nodes.push(n);return n;};
@@ -24,7 +24,7 @@ function fixture({media=true}={}){
     const e=new Element();elements.push(e);return e;
   };
   let external=false,pauses=0;
-  const output=createAudioOutputRouter({context,input,createMediaElement,isExternalPause:()=>external,onExternalPause:()=>pauses++});
+  const output=createAudioOutputRouter({context,input,createMediaElement,isExternalPause:()=>external,onExternalPause:()=>pauses++,onState});
   const direct=nodes[1];
   const bridge=()=>[...input.targets].find(n=>n!==direct);
   return {context,input,output,elements,direct,bridge,external:()=>{external=true;},pauses:()=>pauses};
@@ -82,4 +82,24 @@ test("media session routes only current finite transport commands and releases h
   assert.deepEqual(values,["play",2.5]);assert.equal(next.update({playing:true,title:"track"}),true);
   assert.equal(session.playbackState,"playing");assert.deepEqual(session.metadata,{title:"track"});
   next.dispose();assert.equal(session.handlers.get("play"),null);assert.equal(session.playbackState,"none");
+});
+
+test("synchronous observation callbacks cannot revive a disposed router or overwrite a replacement attempt",async()=>{
+  let f,swapped=false,restart;
+  f=fixture({onState:state=>{
+    if(state.playing&&state.route==="direct"&&!swapped){
+      swapped=true;f.output.pause();restart=f.output.start();
+    }
+    if(state.reason==="disposed")assert.equal(f.output.state.playing,false);
+  }});
+  await f.output.start();
+  assert.equal(f.elements.length,1,"only the replacement may allocate a stream");
+  f.elements[0].settle();await restart;
+  assert.equal(f.output.state.route,"media");
+  f.output.dispose();assert.equal(f.input.targets.size,0);
+  let g,late;
+  g=fixture({onState:state=>{if(state.reason==="disposed")late=g.output.start().catch(e=>e.message);}});
+  const first=g.output.start();g.elements[0].settle();await first;
+  g.output.dispose();assert.match(await late,/disposed/);
+  assert.equal(g.elements.length,1);assert.equal(g.input.targets.size,0);
 });
