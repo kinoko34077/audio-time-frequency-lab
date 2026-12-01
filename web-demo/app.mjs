@@ -9,9 +9,9 @@ import {createPlayerWaveEditor} from "./player-wave-editor.mjs";
 import {createDigitWheelPicker} from "./vendor/frequency-warp-ui/digit-wheel-picker.mjs";
 import {attachParameterContextMenu} from "./vendor/frequency-warp-ui/parameter-context-menu.mjs";
 import {mountRangeStepButtons,incrementCanonical} from "./range-stepper.mjs";
-import {toggleSourceMarker} from "./player-ab-markers.mjs";
+import {toggleSourceMarker,reconcileLoopEndpoint,shiftLoopToFrame} from "./player-ab-markers.mjs";
 import {primaryModelCapability,isContinuousPCMModel} from "./model-route.mjs";
-import {SPEED_RAIL_PRESETS,validatePlaybackSpeed,validateSpeedRailRange,speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed} from "./source-timeline.mjs";
+import {SPEED_RAIL_PRESETS,validatePlaybackSpeed,validateSpeedRailRange,speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput} from "./source-timeline.mjs";
 import {frequencyFromSlider,sliderFromFrequency,holdFromFrequency,drawCrusherPreview} from "./crusher-visual.mjs";
 import {drawFrequencyGraph} from "./graph.mjs";
 import {mountDualThumb} from "./dual-thumb.mjs";
@@ -571,16 +571,9 @@ function editAB(edge,raw){
     $("#player-loop-hint").textContent="区間は整数サンプルで指定してください。元の区間を保持しています。";
     return;
   }
-  const span=ab.b-ab.a;
-  const frame=clamp(value,edge==="a"?0:1,edge==="a"?frames-1:frames);
-  let nextA=ab.a,nextB=ab.b;
-  if(edge==="a"){
-    nextA=frame;
-    if(nextA>=nextB)nextB=Math.min(frames,nextA+span);
-  }else{
-    nextB=frame;
-    if(nextB<=nextA)nextA=Math.max(0,nextB-span);
-  }
+  const next=reconcileLoopEndpoint(ab,edge,value,frames);
+  if(!next)return;
+  const {a:nextA,b:nextB}=next;
   // An end-exclusive interval always includes at least one real sample.
   // These conditions hold even for the first/last frame and a 1-frame A/B.
   if(!(nextA>=0&&nextA<nextB&&nextB<=frames))
@@ -626,6 +619,94 @@ function applyABRange(next,{enabled=ab.enabled,hint="A/B区間を更新しまし
   refreshAB();syncLoopToPlayer();
   return true;
 }
+// One transient precision surface, with a source-fenced draft. No input
+// is sent to playback/loop state until the user explicitly applies it.
+const precisionDialog=$("#source-precision");
+const precisionTarget=$("#precision-target"),precisionSample=$("#precision-sample"),
+  precisionTime=$("#precision-time"),precisionApply=$("#precision-apply"),
+  precisionInfo=$("#precision-info");
+let precisionDraft=null;
+function precisionBounds(){
+  const {frames,loop}=precisionDraft,target=precisionTarget.value;
+  return {min:target==="b"?1:0,max:target==="b"?frames:
+    target==="shift"?frames-(loop.b-loop.a):frames-1};
+}
+function precisionRange(){
+  const {frame,frames,loop}=precisionDraft,target=precisionTarget.value;
+  return target==="shift"?shiftLoopToFrame(loop,"a",frame,frames):
+    target==="a"||target==="b"?reconcileLoopEndpoint(loop,target,frame,frames):loop;
+}
+function showPrecision(valid=true,origin=null){
+  const draft=precisionDraft;
+  draft.valid=valid;
+  precisionApply.disabled=!valid;
+  const {min,max}=precisionBounds();
+  for(const [id,direction] of [["#precision-minus",-1],["#precision-plus",1]])
+    $(id).disabled=!valid||(direction<0?draft.frame<=min:draft.frame>=max);
+  if(!valid){
+    precisionInfo.textContent="音源内の有効な時刻・整数サンプルを入力してください。";
+    return;
+  }
+  if(origin!=="samples")precisionSample.value=String(draft.frame);
+  const digits=Math.min(8,Math.max(3,Math.ceil(Math.log10(draft.rate))+1));
+  if(origin!=="time")precisionTime.value=fmtTime(draft.frame/draft.rate,digits);
+  const next=precisionRange(),length=next.b-next.a;
+  precisionInfo.textContent="A "+next.a+" / B "+next.b+" · 長さ "+length+
+    " samples（"+fmtTime(length/draft.rate,digits)+"）";
+}
+function loadPrecisionTarget(){
+  const draft=precisionDraft,target=precisionTarget.value,{min,max}=precisionBounds();
+  draft.frame=clamp(target==="seek"?draft.position:target==="b"?draft.loop.b:draft.loop.a,min,max);
+  precisionSample.min=String(min);precisionSample.max=String(max);
+  showPrecision();
+}
+$("#elapsed").addEventListener("click",()=>{
+  if(!hasAudioSource()||precisionDialog.open)return;
+  precisionDraft={source:state.source||state.dry,frames:sourceFrames(),rate:state.decoded.sampleRate,
+    loop:{...ab},position:currentSourceFrame(),frame:0,valid:true};
+  precisionTarget.value="seek";loadPrecisionTarget();precisionDialog.showModal();
+});
+precisionTarget.addEventListener("change",()=>{if(precisionDraft)loadPrecisionTarget();});
+function readPrecisionInput(unit){
+  if(!precisionDraft)return;
+  try{
+    precisionDraft.frame=parseSourceFrameInput(unit==="samples"?precisionSample.value:precisionTime.value,
+      {unit,sourceRate:precisionDraft.rate,...precisionBounds()});
+    showPrecision(true,unit);
+  }catch{showPrecision(false,unit);}
+}
+precisionSample.addEventListener("input",()=>readPrecisionInput("samples"));
+precisionTime.addEventListener("input",()=>readPrecisionInput("time"));
+for(const [id,direction] of [["#precision-minus",-1],["#precision-plus",1]])
+  $(id).addEventListener("click",()=>{
+    if(!precisionDraft?.valid)return;
+    const {min,max}=precisionBounds();
+    precisionDraft.frame=incrementCanonical(precisionDraft.frame,1,direction,min,max);
+    showPrecision();
+  });
+$("#precision-cancel").addEventListener("click",()=>precisionDialog.close());
+precisionDialog.addEventListener("close",()=>{precisionDraft=null;});
+$("#precision-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  const draft=precisionDraft,target=precisionTarget.value;
+  if(!draft?.valid)return;
+  if(!hasAudioSource()||(state.source||state.dry)!==draft.source||
+     sourceFrames()!==draft.frames||state.decoded.sampleRate!==draft.rate||
+     (target!=="seek"&&(ab.a!==draft.loop.a||ab.b!==draft.loop.b))){
+    precisionInfo.textContent="音源または区間が変更されました。閉じて開き直してください。";
+    precisionApply.disabled=true;return;
+  }
+  if(target==="seek"){
+    cancelTemporaryScrub();
+    const seconds=draft.frame/draft.rate;
+    if(state.player)seek(seconds);
+    else state.seek=seconds;
+    refreshStatusSeek();
+  }else if(target==="shift"){
+    applyABRange(precisionRange());
+  }else editAB(target,String(draft.frame));
+  precisionDialog.close();
+});
 function setLoopEndpoint(edge,frame=currentSourceFrame()){
   if(!hasAudioSource())return;
   editAB(edge,String(frame));
@@ -1133,7 +1214,9 @@ function paintPlayhead(force=false){
   // Read the display clock once. Intent/receipt/transport remain owned by
   // playPosition, displayPlayPosition and the existing seek queues.
   const seconds=displayPlayPosition(),length=duration();
-  $("#elapsed").textContent=fmtTime(seconds);
+  const clock=$("#elapsed");
+  clock.textContent=fmtTime(seconds);
+  if(clock.disabled!==!hasAudioSource())clock.disabled=!hasAudioSource();
   $("#duration").textContent=fmtTime(length);
   $("#playhead").style.left=(length?clamp(seconds/length,0,1)*100:0)+"%";
   detailWaveEditor?.refresh(force,seconds);
@@ -1505,7 +1588,7 @@ function seek(seconds){
   // Legacy source/buffer playback keeps its historical millisecond guard.
   // PCM sample transport instead accepts the FINAL decoded source frame,
   // including [N-48..N-1] for 48kHz, without silent 1ms shortening.
-  const rightEdge=p?.rawPCM&&state.decoded?
+  const rightEdge=(!p||p.rawPCM||p.labStream)&&state.decoded?
     duration()-1/state.decoded.sampleRate:duration()-.001;
   const where=clamp(seconds,0,Math.max(0,rightEdge));
   state.seek=where;mediaStatus(Boolean(p&&!p.paused));
