@@ -10,6 +10,22 @@ export function toggleSourceMarker(markers,frame,tolerance=0){
   return values.sort((a,b)=>a-b);
 }
 
+// Edit one selected marker, never silently merge two distinct source frames.
+// Markers are source samples, unlike the exclusive B endpoint.
+export function moveSourceMarker(markers,from,to,sourceFrames){
+  if(!validFrame(from)||!validFrame(to)||!validFrame(sourceFrames)||to>=sourceFrames||
+     !markers.includes(from)||(to!==from&&markers.includes(to)))return null;
+  return markers.map(frame=>frame===from?to:frame).sort((a,b)=>a-b);
+}
+
+export function adjacentSourceMarker(markers,position,direction){
+  if(direction===1)return markers.find(frame=>frame>position)??null;
+  if(direction===-1){
+    for(let i=markers.length-1;i>=0;i--)if(markers[i]<position)return markers[i];
+  }
+  return null;
+}
+
 export function nearestMarkerLoop(markers,position,sourceFrames){
   if(!Number.isSafeInteger(sourceFrames)||sourceFrames<2||!Number.isFinite(position))
     return null;
