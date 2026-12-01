@@ -1317,7 +1317,7 @@ function waveHoverSample(owner,sourceFrame){
   // Only a real, unpressed mouse over a playable granular track is a hover.
   // Never silently switch a selected Rust/Worker/Dry engine, or unpause after
   // the user explicitly paused playback.
-  if(!hasAudioSource()||activeWavePointer!==null||detailWaveScrubbing||
+  if(!hasAudioSource()||precisionDialog.open||activeWavePointer!==null||detailWaveScrubbing||
      !isPCMModel(lab.mode)||
      (!state.player&&mainTab()!=="player")||
      (state.player&&(!state.player.rawPCM||!state.player.granular||
@@ -1425,7 +1425,8 @@ if(PLAYER_GRANULAR_AVAILABLE){
        activeWavePointer!==null)return;
     if(waveHoverSample("overview",waveFrameFromPointer(e)))e.preventDefault();
   };
-  waveSurface.addEventListener("pointerenter",overviewHover);
+  // Layout/overlay dismissal can emit pointerenter without physical
+  // mouse movement. Only a genuine movement starts audible audition.
   waveSurface.addEventListener("pointermove",overviewHover);
   waveSurface.addEventListener("pointerleave",e=>{
     if(e.pointerType==="mouse"&&activeWavePointer===null)

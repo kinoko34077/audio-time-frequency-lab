@@ -1382,8 +1382,33 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     await page.waitForSelector("#source-precision[open]",{hidden:true,timeout:3000});
     assert.equal(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")),"24001",
       "next marker must move one canonical position from the reopened dialog");
-    await openMarkers();await page.click("#precision-marker-prev");
-    await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="12000");
+    // A real reopened dialog must navigate from the exact stopped frame.
+    // Record hit and post-command state so a failure is actionable, not a
+    // generic 30-second timeout.
+    await openMarkers();
+    const beforePrev=await page.$eval("#precision-marker-prev",el=>{
+      el.scrollIntoView({block:"nearest"});
+      const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      return {disabled:el.disabled,hit:hit?.id,position:document.querySelector("#wave-detail").getAttribute("aria-valuenow"),
+        selection:document.querySelector("#precision-marker-select").value,
+        input:document.querySelector("#precision-sample").value,
+        transport:document.querySelector("#rt-telemetry").dataset.pcmTransport||""};
+    });
+    assert.equal(beforePrev.position,"24001",JSON.stringify(beforePrev));
+    assert.equal(beforePrev.disabled,false,JSON.stringify(beforePrev));
+    assert.equal(beforePrev.hit,"precision-marker-prev",JSON.stringify(beforePrev));
+    await page.click("#precision-marker-prev");
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    const afterPrev=await page.evaluate(()=>({
+      open:document.querySelector("#source-precision").open,
+      frame:document.querySelector("#wave-detail").getAttribute("aria-valuenow"),
+      info:document.querySelector("#precision-info").textContent,
+      transport:document.querySelector("#rt-telemetry").dataset.pcmTransport||""
+    }));
+    console.log("W10_MARKER_PREV "+JSON.stringify({beforePrev,afterPrev,errors}));
+    assert.equal(afterPrev.open,false,JSON.stringify(afterPrev));
+    assert.equal(afterPrev.frame,"12000",JSON.stringify(afterPrev));
+    assert.equal(afterPrev.transport,"","closing a modal cannot start hover audition");
     await openMarkers();await page.click("#precision-marker-loop");
     assert.deepEqual(await bounds(),[12000,24001]);
     await openMarkers();await page.select("#precision-marker-select","24002");
