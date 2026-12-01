@@ -1344,7 +1344,7 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
       await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
       await page.select("#precision-target","marker");
     };
-    const markerValues=()=>page.$eval("#precision-marker-select option",els=>els.map(el=>Number(el.value)));
+    const markerValues=()=>page.$eval("#precision-marker-select",el=>Array.from(el.options,option=>Number(option.value)));
     for(const frame of [12000,24000,24001]){
       await goFrame(frame);await page.click("#player-marker-toggle");
     }
