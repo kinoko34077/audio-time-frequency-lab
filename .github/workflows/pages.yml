@@ -114,7 +114,7 @@ jobs:
           node --test web-demo/player-first.browser.test.mjs
       - name: Native Chrome main-player recorded sound output and gesture integration (R2/R3)
         run: |
-          node --test web-demo/player-output-integration.browser.test.mjs
+          node --test web-demo/player-output-integration.browser.test.mjs web-demo/audio-output-route.browser.test.mjs
       - name: Native Chrome individual-period Worker A/B editing and loop
         run: |
           node --test web-demo/lab-stream.ab-loop.browser.test.mjs
