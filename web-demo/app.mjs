@@ -16,7 +16,7 @@ import {bindPressRepeat} from "./press-repeat.mjs";
 import {frequencyFromSlider,sliderFromFrequency,holdFromFrequency,drawCrusherPreview} from "./crusher-visual.mjs";
 import {drawFrequencyGraph} from "./graph.mjs";
 import {mountDualThumb} from "./dual-thumb.mjs";
-import {switchAudioRoute} from "./audio-route.mjs";
+import {createAudioOutputRouter} from "./audio-route.mjs";
 import {createAudioOutputLevel,validateOutputLevel} from "./audio-output-level.mjs";
 import {engineForInbandCurve} from "./engine-policy.mjs";
 import {canExportChannels} from "./export-policy.mjs";
@@ -1774,45 +1774,17 @@ function installMediaControls(){
   ])try{session.setActionHandler(name,fn);}catch{}
 }
 installMediaControls();
-async function mediaBridge(player){
-  const element=$("#background-output");
-  if(!element||!state.ctx?.createMediaStreamDestination)return;
-  let node;
-  try{
-    node=state.ctx.createMediaStreamDestination();
-    player.bridgeRoute=state.ctx.createGain();
-    player.bridgeRoute.gain.value=0.0001;
-    player.master.connect(player.bridgeRoute);
-    player.bridgeRoute.connect(node);
-    element.srcObject=node.stream;
-    const fallback=()=>{if(state.player===player)switchAudioRoute(player,state.ctx,false);};
-    element.onpause=fallback;
-    element.onwaiting=fallback;
-    element.onstalled=fallback;
-    element.onerror=fallback;
-    element.onplaying=()=>{
-      if(state.player===player)switchAudioRoute(player,state.ctx,true);
-    };
-    await element.play();
-    if(state.player!==player){
-      // stop/new play already owns the shared HTMLMediaElement. A delayed
-      // old play() completion must not pause or clear the NEW media stream.
-      try{player.bridgeRoute?.disconnect();}catch{}
-      player.bridgeRoute=null;
-      return;
-    }
-    if(!element.paused)switchAudioRoute(player,state.ctx,true);
-    player.mediaBridge=node;
-  }catch{
-    switchAudioRoute(player,state.ctx,false);
-    try{player.bridgeRoute?.disconnect();}catch{}
-    player.bridgeRoute=null;
-    // The rejected promise may belong to an obsolete player. Only its
-    // CURRENT owner may mutate this shared element's media output.
-    if(state.player===player){
-      try{element.pause();element.srcObject=null;}catch{}
-    }
-  }
+// The common router owns both output gains, each media attempt and all
+// asynchronous teardown. The app supplies only its DOM factory and input.
+function attachPlayerOutput(player,ctx){
+  const template=$("#background-output-template");
+  player.outputRouter=createAudioOutputRouter({context:ctx,input:player.master,
+    createMediaElement:template?()=>{
+      const element=template.content.firstElementChild.cloneNode(true);
+      template.after(element);
+      return element;
+    }:undefined
+  });
 }
 async function stop(){
   if(hoverWave)waveHoverEnd(hoverWave.owner,false);
@@ -1842,8 +1814,8 @@ async function stop(){
   }
   if(p.rawPCM){
     p.pcmBridge.dispose();
-    try{p.master.disconnect();p.directRoute.disconnect();p.bridgeRoute?.disconnect();}catch{}
-    try{const el=$("#background-output");el.pause();el.srcObject=null;}catch{}
+    p.outputRouter?.dispose();
+    try{p.master.disconnect();}catch{}
     mediaStatus(false);controls.stop.disabled=true;
     $("#rt-telemetry").textContent="";
     delete $("#rt-telemetry").dataset.pcmTransport;
@@ -1851,12 +1823,11 @@ async function stop(){
     if(p.granular)setPlayerProcessingStatus("saved",{transport:"stopped"});
     refreshStatusSeek();return;
   }
+  p.outputRouter?.dispose();
   try{p.source?.stop();}catch{}
   try{p.source?.disconnect();p.worklet?.disconnect();p.wet?.disconnect();
-    p.dry.disconnect();p.outputLevel?.node.disconnect();p.master.disconnect();p.directRoute.disconnect();
-    p.bridgeRoute?.disconnect();}catch{}
+    p.dry.disconnect();p.outputLevel?.node.disconnect();p.master.disconnect();}catch{}
   try{p.worklet?.port.postMessage({type:"dispose"});}catch{}
-  try{const el=$("#background-output");el.pause();el.srcObject=null;}catch{}
   mediaStatus(false);
   if(p.worklet)p.worklet.port.onmessage=null;
   controls.stop.disabled=true;
@@ -2106,14 +2077,14 @@ async function play(mode="wet",offset=null){
       // Raw PCM has no host seek fade. Reuse its existing master as the
       // level node instead of adding another unity stage.
       const outputLevel=createAudioOutputLevel(ctx,outputPreference);
-      const master=outputLevel.node,directRoute=ctx.createGain();
-      directRoute.gain.value=1;bridge.connect(master);
-      master.connect(directRoute);directRoute.connect(ctx.destination);
+      const master=outputLevel.node;
+      bridge.connect(master);
       const player={rawPCM:true,directDry:true,pcmBridge:bridge,mode,granular:granularActive,appliedLabMode:granularActive?activeSynthMode:null,
-        labRealtime:false,labProcessed:false,master,outputLevel,directRoute,bridgeRoute:null,
-        outputRoute:"direct",offset:at,at:ctx.currentTime,
+        labRealtime:false,labProcessed:false,master,outputLevel,
+        offset:at,at:ctx.currentTime,
         paused:false,pauseBusy:false,initializing:granularActive};
       state.player=player;
+      attachPlayerOutput(player,ctx);
       if(granularActive){
         // Assign ownership first: later edits now go straight to this bridge.
         // Commands issued here precede the play command; never silently start
@@ -2157,6 +2128,7 @@ async function play(mode="wet",offset=null){
         if(launchEpoch!==state.transportEpoch||state.player!==player)return;
         initializedAt=latestAt;
       }
+      void player.outputRouter.start();
       await bridge.play();
       if(launchEpoch!==state.transportEpoch||state.player!==player)return;
       player.initializing=false;
@@ -2173,7 +2145,7 @@ async function play(mode="wet",offset=null){
       // If the pointer continued moving during the final async await,
       // follow it immediately through the bounded live scrub queue.
       if(granularActive&&state.seek!==initializedAt)seek(state.seek);
-      mediaStatus(true);void mediaBridge(player);
+      mediaStatus(true);
       controls.stop.disabled=false;
       setMainTransportIcon(mode==="player"?"pause":"play",
         mode==="player"?"一時停止":"再生");
@@ -2222,23 +2194,23 @@ async function play(mode="wet",offset=null){
       // engine or an invalid theoretical F cannot block original audition.
       const ctx=await context();
       if(launchEpoch!==state.transportEpoch)return;
-      const dry=ctx.createGain(),master=ctx.createGain(),directRoute=ctx.createGain();
+      const dry=ctx.createGain(),master=ctx.createGain();
       const outputLevel=createAudioOutputLevel(ctx,outputPreference);
-      dry.gain.value=1;master.gain.value=1;directRoute.gain.value=1;
+      dry.gain.value=1;master.gain.value=1;
       dry.connect(outputLevel.node);outputLevel.node.connect(master);
-      master.connect(directRoute);directRoute.connect(ctx.destination);
       const player={
-        directDry:true,worklet:null,dry,wet:null,master,outputLevel,directRoute,
+        directDry:true,worklet:null,dry,wet:null,master,outputLevel,
         labProcessed:offlineRequest,labRealtime:false,
-        bridgeRoute:null,outputRoute:"direct",buffer:makeBuffer(offlineRequest),
+        buffer:makeBuffer(offlineRequest),
         source:null,mode:offlineRequest?"wet":"dry",at:ctx.currentTime,offset:0
       };
       state.player=player;
+      attachPlayerOutput(player,ctx);
+      void player.outputRouter.start();
       startSource(player,offset===null?state.seek:offset);
       setPlayerProcessingStatus(offlineRequest?"applied":"saved",
         {transport:"playing"});
       mediaStatus(true);
-      void mediaBridge(player);
       controls.stop.disabled=false;
       $("#rt-telemetry").textContent="";
       indicator(offlineRequest?"計算済みモデル再生中":"原音再生中 · 変換DSPから独立");
@@ -2272,12 +2244,9 @@ async function play(mode="wet",offset=null){
     const outputLevel=createAudioOutputLevel(ctx,outputPreference);
     worklet.connect(wet,0);worklet.connect(dry,1);
     dry.connect(outputLevel.node);wet.connect(outputLevel.node);outputLevel.node.connect(master);
-    const directRoute=ctx.createGain();
-    directRoute.gain.value=1;
-    master.connect(directRoute);directRoute.connect(ctx.destination);
     master.gain.value=1;
     const player={
-      worklet,dry,wet,master,outputLevel,directRoute,bridgeRoute:null,outputRoute:"direct",
+      worklet,dry,wet,master,outputLevel,
       buffer:makeBuffer(),source:null,labRealtime:lab.mode==="live",labProcessed:false,
       appliedLabMode:lab.mode,appliedSpeed:lab.mode==="live"?lab.speed:1,
       mode,quality:current.qualityIndex,engine:current.engine,hopDiv:current.hopDiv,at:ctx.currentTime,
@@ -2285,6 +2254,7 @@ async function play(mode="wet",offset=null){
       notice:preflight.warnings.join(" ")
     };
     state.player=player;
+    attachPlayerOutput(player,ctx);
     worklet.port.onmessage=playerMessage(worklet,player);
     worklet.addEventListener("processorerror",()=>message("AudioWorklet処理エラーが発生しました。再度再生してください。","error"));
     const ready=new Promise((resolve,reject)=>{
@@ -2298,9 +2268,9 @@ async function play(mode="wet",offset=null){
     // AudioWorklet may remain unscheduled without an active connected input.
     // Start the input before waiting for the processor's ready message.
     const start=offset===null?state.seek:offset;
+    void player.outputRouter.start();
     startSource(player,start);
     mediaStatus(true);
-    void mediaBridge(player);
     worklet.port.postMessage({type:"init",bytes:module,channels:sourceChannels(),settings:current});
     const result=await ready;
     if(state.player!==player||launchEpoch!==state.transportEpoch)return;

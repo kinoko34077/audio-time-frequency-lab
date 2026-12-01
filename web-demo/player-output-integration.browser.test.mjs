@@ -37,6 +37,13 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       (0,eval)(`(${guardSource})`)(window,audit);
       const nativeConnect=AudioNode.prototype.connect;
       window.__audioOutputPaths=[];
+      window.__audioOutputTracks=[];
+      const nativeStream=AudioContext.prototype.createMediaStreamDestination;
+      AudioContext.prototype.createMediaStreamDestination=function(){
+        const node=nativeStream.call(this);
+        window.__audioOutputTracks.push(...node.stream.getTracks());
+        return node;
+      };
       AudioNode.prototype.connect=function(destination,...rest){
         const direct=destination===this.context.destination;
         const media=(typeof MediaStreamAudioDestinationNode!=="undefined"&&
@@ -447,7 +454,17 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       draggedFrames:[beforeFrame,afterFrame],workletStarts:nodeStarts,
       scope:"CHROMIUM_WEB_AUDIO_OUTPUT_PCMC_SAMPLES_NOT_PHYSICAL_DAC"
     }));
+    const routeTracks=await page.evaluate(()=>window.__audioOutputTracks.length);
+    assert.ok(routeTracks>=1,"production media attempt must allocate a real track");
     await page.click("#stop");
+    const released=await page.evaluate(()=>({
+      tracks:window.__audioOutputTracks.map(t=>t.readyState),
+      mediaElements:document.querySelectorAll("#background-output").length
+    }));
+    assert.equal(released.tracks.length,routeTracks);
+    assert.ok(released.tracks.every(state=>state==="ended"),JSON.stringify(released));
+    assert.equal(released.mediaElements,0,"stopped media attempt must be removed");
+    console.log("PLAYER_OUTPUT_LIFETIME_RELEASE "+JSON.stringify(released));
     await setLevel(37);await page.click("#player-mute");
     await page.reload({waitUntil:"domcontentloaded"});
     await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:20000});
