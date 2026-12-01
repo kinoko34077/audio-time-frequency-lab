@@ -1410,7 +1410,7 @@ if(PLAYER_GRANULAR_AVAILABLE){
 // playhead; original #wave remains a full-track overview and legacy test API.
 detailWaveEditor=createPlayerWaveEditor({
   canvas:$("#wave-detail"),wrap:document.querySelector(".wave-detail-wrap"),
-  overviewSelection:$("#wave-overview-selection"),
+  overviewSelection:$("#wave-overview-selection"),overviewViewport:$("#wave-overview-viewport"),
   markerA:$("#wave-a-marker"),markerB:$("#wave-b-marker"),
   zoomIn:$("#wave-zoom-in"),zoomOut:$("#wave-zoom-out"),
   zoomLabel:$("#wave-zoom-label"),
