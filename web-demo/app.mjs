@@ -9,7 +9,7 @@ import {createPlayerWaveEditor} from "./player-wave-editor.mjs";
 import {createDigitWheelPicker} from "./vendor/frequency-warp-ui/digit-wheel-picker.mjs";
 import {attachParameterContextMenu} from "./vendor/frequency-warp-ui/parameter-context-menu.mjs";
 import {mountRangeStepButtons,incrementCanonical} from "./range-stepper.mjs";
-import {toggleSourceMarker,reconcileLoopEndpoint,shiftLoopToFrame} from "./player-ab-markers.mjs";
+import {toggleSourceMarker,reconcileLoopEndpoint,shiftLoopToFrame,moveSourceMarker,adjacentSourceMarker,nearestMarkerLoop} from "./player-ab-markers.mjs";
 import {primaryModelCapability,isContinuousPCMModel} from "./model-route.mjs";
 import {SPEED_RAIL_PRESETS,validatePlaybackSpeed,validateSpeedRailRange,speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput} from "./source-timeline.mjs";
 import {frequencyFromSlider,sliderFromFrequency,holdFromFrequency,drawCrusherPreview} from "./crusher-visual.mjs";
@@ -67,7 +67,7 @@ let temporaryScrubSpeed=null,scrubMotionToken=0,scrubMotionFrame=0;
 // without overwriting the user-selected playback speed or model settings.
 let hoverWave=null,hoverLaunching=false;
 const ab={a:0,b:0,enabled:true};
-let loopMarkers=[];
+let loopMarkers=[],markerUndo=null;
 function mainTab(){
   return document.body.dataset.mainTab==="model"?"model":"player";
 }
@@ -485,6 +485,8 @@ function refreshAB(){
   markerButton.title=loopMarkers.length?
     `目印 ${loopMarkers.length}件・タップで追加/削除、長押しですべて削除`:
     "タップで目印を追加、長押しですべて削除";
+  markerButton.setAttribute("aria-description","現在時刻を開くと目印の移動・削除・復元ができます");
+  markerButton.title+="。時刻をタップして編集・復元";
   markerButton.disabled=!present;
   if(!present)return;
   const frames=sourceFrames();
@@ -637,36 +639,106 @@ function precisionRange(){
     target==="a"||target==="b"?reconcileLoopEndpoint(loop,target,frame,frames):loop;
 }
 function showPrecision(valid=true,origin=null){
-  const draft=precisionDraft;
+  const draft=precisionDraft,target=precisionTarget.value;
+  const hasMarker=target!=="marker"||draft.markerFrame!==null;
+  const collision=valid&&target==="marker"&&hasMarker&&
+    !moveSourceMarker(draft.markers,draft.markerFrame,draft.frame,draft.frames);
+  valid=valid&&hasMarker&&!collision;
   draft.valid=valid;
+  precisionSample.disabled=precisionTime.disabled=!hasMarker;
   precisionApply.disabled=!valid;
   const {min,max}=precisionBounds();
   for(const [id,direction] of [["#precision-minus",-1],["#precision-plus",1]])
     $(id).disabled=!valid||(direction<0?draft.frame<=min:draft.frame>=max);
   if(!valid){
-    precisionInfo.textContent="音源内の有効な時刻・整数サンプルを入力してください。";
+    precisionInfo.textContent=!hasMarker?"目印がありません。Markで追加できます。":
+      collision?"その位置には既に目印があります。別のサンプルを指定してください。":
+      "音源内の有効な時刻・整数サンプルを入力してください。";
     return;
   }
   if(origin!=="samples")precisionSample.value=String(draft.frame);
   const digits=Math.min(8,Math.max(3,Math.ceil(Math.log10(draft.rate))+1));
   if(origin!=="time")precisionTime.value=fmtTime(draft.frame/draft.rate,digits);
+  if(target==="marker"){
+    precisionInfo.textContent="選択した目印だけを移動します。再生位置・A/Bは変更しません。";
+    return;
+  }
   const next=precisionRange(),length=next.b-next.a;
   precisionInfo.textContent="A "+next.a+" / B "+next.b+" · 長さ "+length+
     " samples（"+fmtTime(length/draft.rate,digits)+"）";
 }
 function loadPrecisionTarget(){
   const draft=precisionDraft,target=precisionTarget.value,{min,max}=precisionBounds();
-  draft.frame=clamp(target==="seek"?draft.position:target==="b"?draft.loop.b:draft.loop.a,min,max);
+  const markerMode=target==="marker";
+  $("#precision-markers").hidden=!markerMode;
+  if(markerMode){
+    const select=$("#precision-marker-select");
+    select.replaceChildren(...draft.markers.map(frame=>new Option(fmtTime(frame/draft.rate,5)+" · "+frame, String(frame))));
+    const before=adjacentSourceMarker(draft.markers,draft.position,-1),
+      after=adjacentSourceMarker(draft.markers,draft.position,1);
+    draft.markerFrame=draft.markers.includes(draft.position)?draft.position:
+      before===null?after:after===null?before:draft.position-before<=after-draft.position?before:after;
+    select.disabled=draft.markerFrame===null;
+    if(draft.markerFrame!==null)select.value=String(draft.markerFrame);
+    $("#precision-marker-prev").disabled=before===null;
+    $("#precision-marker-next").disabled=after===null;
+    $("#precision-marker-jump").disabled=$("#precision-marker-remove").disabled=draft.markerFrame===null;
+    $("#precision-marker-loop").disabled=!nearestMarkerLoop(draft.markers,draft.position,draft.frames);
+    $("#precision-marker-undo").disabled=!markerUndo;
+  }
+  draft.frame=clamp(target==="seek"?draft.position:target==="marker"?draft.markerFrame??0:
+    target==="b"?draft.loop.b:draft.loop.a,min,max);
   precisionSample.min=String(min);precisionSample.max=String(max);
   showPrecision();
 }
 $("#elapsed").addEventListener("click",()=>{
   if(!hasAudioSource()||precisionDialog.open)return;
   precisionDraft={source:state.source||state.dry,frames:sourceFrames(),rate:state.decoded.sampleRate,
-    loop:{...ab},position:currentSourceFrame(),frame:0,valid:true};
+    loop:{...ab},markers:loopMarkers,markerFrame:null,position:currentSourceFrame(),frame:0,valid:true};
   precisionTarget.value="seek";loadPrecisionTarget();precisionDialog.showModal();
 });
 precisionTarget.addEventListener("change",()=>{if(precisionDraft)loadPrecisionTarget();});
+$("#precision-marker-select").addEventListener("change",()=>{
+  if(!precisionDraft)return;
+  const frame=Number($("#precision-marker-select").value);
+  if(!precisionDraft.markers.includes(frame))return;
+  precisionDraft.markerFrame=precisionDraft.frame=frame;showPrecision();
+});
+function precisionSourceCurrent(draft){
+  return hasAudioSource()&&(state.source||state.dry)===draft.source&&
+    sourceFrames()===draft.frames&&state.decoded.sampleRate===draft.rate;
+}
+function seekPrecisionFrame(frame,rate){
+  cancelTemporaryScrub();
+  const seconds=frame/rate;
+  if(state.player)seek(seconds);else state.seek=seconds;
+  refreshStatusSeek();
+}
+function precisionMarkerCommand(command){
+  const draft=precisionDraft;
+  if(!draft||!precisionSourceCurrent(draft)||draft.markers!==loopMarkers){
+    precisionInfo.textContent="音源または目印が変更されました。閉じて開き直してください。";
+    precisionApply.disabled=true;return;
+  }
+  if(command==="undo"){
+    if(!markerUndo)return;
+    loopMarkers=markerUndo;markerUndo=null;refreshAB();
+  }else if(command==="remove"){
+    if(draft.markerFrame===null)return;
+    replaceLoopMarkers(loopMarkers.filter(frame=>frame!==draft.markerFrame));
+  }else if(command==="loop"){
+    const next=nearestMarkerLoop(loopMarkers,draft.position,draft.frames);
+    if(!next||ab.a!==draft.loop.a||ab.b!==draft.loop.b)return;
+    applyABRange(next);
+  }else{
+    const frame=command==="jump"?draft.markerFrame:adjacentSourceMarker(loopMarkers,draft.position,command==="prev"?-1:1);
+    if(frame===null)return;
+    seekPrecisionFrame(frame,draft.rate);
+  }
+  precisionDialog.close();
+}
+for(const command of ["prev","next","jump","remove","loop","undo"])
+  $("#precision-marker-"+command).addEventListener("click",()=>precisionMarkerCommand(command));
 function readPrecisionInput(unit){
   if(!precisionDraft)return;
   try{
@@ -690,18 +762,18 @@ $("#precision-form").addEventListener("submit",event=>{
   event.preventDefault();
   const draft=precisionDraft,target=precisionTarget.value;
   if(!draft?.valid)return;
-  if(!hasAudioSource()||(state.source||state.dry)!==draft.source||
-     sourceFrames()!==draft.frames||state.decoded.sampleRate!==draft.rate||
-     (target!=="seek"&&(ab.a!==draft.loop.a||ab.b!==draft.loop.b))){
+  if(!precisionSourceCurrent(draft)||
+     (target==="marker"?draft.markers!==loopMarkers:
+      target!=="seek"&&(ab.a!==draft.loop.a||ab.b!==draft.loop.b))){
     precisionInfo.textContent="音源または区間が変更されました。閉じて開き直してください。";
     precisionApply.disabled=true;return;
   }
   if(target==="seek"){
-    cancelTemporaryScrub();
-    const seconds=draft.frame/draft.rate;
-    if(state.player)seek(seconds);
-    else state.seek=seconds;
-    refreshStatusSeek();
+    seekPrecisionFrame(draft.frame,draft.rate);
+  }else if(target==="marker"){
+    const next=moveSourceMarker(loopMarkers,draft.markerFrame,draft.frame,draft.frames);
+    if(!next)return;
+    replaceLoopMarkers(next);
   }else if(target==="shift"){
     applyABRange(precisionRange());
   }else editAB(target,String(draft.frame));
@@ -711,13 +783,16 @@ function setLoopEndpoint(edge,frame=currentSourceFrame()){
   if(!hasAudioSource())return;
   editAB(edge,String(frame));
 }
+function replaceLoopMarkers(next){
+  if(next.length===loopMarkers.length&&next.every((frame,index)=>frame===loopMarkers[index]))return;
+  markerUndo=loopMarkers;loopMarkers=next;refreshAB();
+}
 function toggleMarkerAtCurrentFrame(frame=currentSourceFrame()){
   if(!hasAudioSource())return;
-  loopMarkers=toggleSourceMarker(loopMarkers,frame);
-  refreshAB();
+  replaceLoopMarkers(toggleSourceMarker(loopMarkers,frame));
 }
 function clearLoopMarkers(){
-  loopMarkers=[];refreshAB();
+  replaceLoopMarkers([]);
 }
 function resetFullTrackLoop(){
   if(!hasAudioSource())return;
@@ -2744,7 +2819,7 @@ async function load(file){
     state.dry=null;state.overviewPeaks=null;
     state.seek=0;
     ab.a=0;ab.b=state.source.sourceFrames;ab.enabled=true;
-    loopMarkers=[];
+    loopMarkers=[];markerUndo=null;
     detailWaveEditor?.setSource(state.source,state.source.sampleRate);
     refreshAB();
     labRefresh();state.lastStats=null;
