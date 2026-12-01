@@ -1253,6 +1253,41 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     assert.equal(moved[0],36000);assert.ok(moved[1]>36001,JSON.stringify(moved));
     const last=Number(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuemax")))+1;
     await setBounds(0,last);
+    // Precision entry is transient and edits a draft, never the active
+    // source/loop until Apply. Reuse the actual touch and native controls.
+    await page.click("#elapsed");
+    await page.waitForSelector("#source-precision[open]");
+    const beforePrecision=await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow"));
+    const typePrecision=async(selector,value)=>page.$eval(selector,(el,value)=>{
+      el.value=String(value);el.dispatchEvent(new Event("input",{bubbles:true}));
+    },value);
+    await typePrecision("#precision-sample",48000);
+    await page.click("#precision-plus");
+    assert.equal(await page.$eval("#precision-sample",el=>el.value),"48001");
+    assert.equal(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")),beforePrecision);
+    await page.click("#precision-apply");
+    await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="48001");
+    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await page.select("#precision-target","a");
+    await typePrecision("#precision-time","0:01.000");
+    await page.click("#precision-apply");
+    assert.equal((await bounds())[0],48000);
+    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await page.select("#precision-target","b");
+    await typePrecision("#precision-sample",48001);
+    await page.click("#precision-apply");
+    assert.deepEqual(await bounds(),[48000,48001]);
+    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await page.select("#precision-target","shift");
+    await typePrecision("#precision-sample",last-1);
+    await page.click("#precision-apply");
+    assert.deepEqual(await bounds(),[last-1,last]);
+    await page.click("#elapsed");await page.waitForSelector("#source-precision[open]");
+    await typePrecision("#precision-time","1:60");
+    assert.equal(await page.$eval("#precision-apply",el=>el.disabled),true);
+    await page.click("#precision-cancel");
+    assert.deepEqual(await bounds(),[last-1,last]);
+    await setBounds(0,last);
     // A real dragged touch, as opposed to a stationary tap, must still
     // initiate the actual granular PCM output path. This does not change
     // the saved speed/pitch and allows normal DJ-style release kinetics.

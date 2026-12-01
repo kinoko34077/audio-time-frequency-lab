@@ -1672,3 +1672,16 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
   font:10px/1.2 ui-monospace,monospace;font-variant-numeric:tabular-nums;
   pointer-events:none;white-space:nowrap
 }
+
+/* The existing current-time label is also the sole precision entry point. */
+#elapsed{pointer-events:auto;border:0;background:transparent;padding:0 5px;color:inherit;font:inherit;
+  text-decoration:underline dotted;text-underline-offset:2px;border-radius:3px}
+#elapsed:disabled{opacity:1;text-decoration:none;cursor:default}
+#source-precision[open]{height:fit-content;width:min(92vw,390px);max-height:92dvh}
+#precision-form{display:flex;flex-direction:column;min-height:0}
+#source-precision .settings-body{padding:9px 12px;min-height:0;overflow:auto}
+#source-precision input{width:100%;min-width:0;background:#0c1e24;color:inherit;
+  border:1px solid #3b595e;border-radius:7px;padding:7px;font-size:16px}
+#precision-target{font-size:16px}
+.precision-step{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px}
+.precision-step button{padding:6px 9px}
