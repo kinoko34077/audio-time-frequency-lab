@@ -1695,3 +1695,12 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 .wave-detail-wrap[data-waveform-mode="samples"][data-waveform-channels="stereo"] .wave-sample-key{display:flex}
 .wave-sample-key span:first-child{color:#75d9c5}
 .wave-sample-key span:last-child{color:#8fb8ff}
+
+/* Read state is independent of transport, with no layout or hit-area shift. */
+.wave-data-status{display:none;position:absolute;bottom:7px;left:6px;z-index:6;
+  pointer-events:none;font:10px/1.2 ui-monospace,monospace;color:#e0c89b;
+  background:#0a1e27d9;padding:2px 3px;border-radius:3px}
+.wave-detail-wrap[data-waveform-availability="loading"] .wave-data-status,
+.wave-detail-wrap[data-waveform-availability="unavailable"] .wave-data-status{display:block}
+.wave-detail-wrap[data-waveform-availability="loading"] .wave-data-status::before{content:"波形読込中"}
+.wave-detail-wrap[data-waveform-availability="unavailable"] .wave-data-status::before{content:"波形未取得"}
