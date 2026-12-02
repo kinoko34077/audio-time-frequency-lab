@@ -384,3 +384,56 @@ test("live Audio Lab routes the selected Rust model through the shared PCM node"
     }
   }
 });
+
+
+// #182 U6: an ordinary paused player remains silent when only its model is
+// selected. The next explicit play starts the new engine at the same cursor.
+test("default desktop player: changing DSP while paused does not start playback",{
+  timeout:45000
+},async()=>{
+  const port=18831;
+  const server=spawn(process.env.PYTHON_BIN||(process.platform==="win32"?"python":"python3"),
+    ["-m","http.server",String(port),"--bind","127.0.0.1"],{
+    cwd:path.resolve("_site"),stdio:"ignore"});
+  let browser;
+  try{
+    browser=await puppeteer.launch({
+      executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",
+      headless:true,args:["--no-sandbox","--disable-dev-shm-usage",
+        "--autoplay-policy=no-user-gesture-required","--mute-audio"]});
+    const page=await browser.newPage(),errors=[];
+    await page.setViewport({width:1280,height:800,deviceScaleFactor:1});
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.goto("http://127.0.0.1:"+port+"/",{waitUntil:"domcontentloaded",timeout:20000});
+    await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:15000});
+    await (await page.$("#audio-file")).uploadFile(path.resolve("web-demo/test-fixtures/meta-piano-a0-cc0-3s-48khz.wav"));
+    await page.waitForSelector("#play-main:not([disabled])",{timeout:15000});
+    await page.click("#play-main");
+    await page.waitForFunction(()=>document.querySelector("#granular-optin-status")
+      ?.dataset.renderRunning==="true",{timeout:15000});
+    await page.click("#play-main");
+    await page.waitForFunction(()=>document.querySelector("#play-main").title==="再生"&&
+      !document.querySelector("#play-main").disabled,{timeout:10000});
+    const snap=()=>page.evaluate(()=>({
+      frame:document.querySelector("#wave").getAttribute("aria-valuenow"),
+      starts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts),
+      speed:document.querySelector("#granular-speed-value").value,
+      pitch:document.querySelector("#granular-pitch-value").value,
+      play:document.querySelector("#play-main").title
+    }));
+    const before=await snap();
+    await page.click("#settings-open");
+    await page.select("#lab-model","spectral");
+    await page.click("#settings-close");
+    await new Promise(resolve=>setTimeout(resolve,700));
+    assert.deepEqual(await snap(),before,"selecting a processing model while paused must not move or play");
+    await page.click("#play-main");
+    await page.waitForFunction(()=>document.querySelector("#rt-telemetry")
+      ?.dataset.pcmTransport==="spectral-realtime"&&document.querySelector("#granular-optin-status")
+      ?.dataset.renderRunning==="true",{timeout:15000});
+    assert.equal((await snap()).starts,before.starts+1);
+    assert.equal((await snap()).speed,before.speed);
+    assert.equal((await snap()).pitch,before.pitch);
+    assert.deepEqual(errors,[]);
+  }finally{await cleanupTestProcesses(browser,[server],"paused model choice HTTP server");}
+});
