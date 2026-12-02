@@ -407,8 +407,9 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           const selector="#granular-"+kind+"-value";
           // Real two independent pointer sequences, not clickCount:2 or
           // direct DOM mutation. Verify typed values and canonical slider.
-          if(profile.touch){await page.tap(selector);await page.tap(selector);}
-          else{await page.click(selector);await page.click(selector);}
+          if(profile.touch)await page.tap(selector);else await page.click(selector);
+          assert.equal(await page.$eval(selector,el=>el.readOnly),true,kind+" single activation stays readonly");
+          if(profile.touch)await page.tap(selector);else await page.click(selector);
           assert.equal(await page.$eval(selector,el=>!el.readOnly&&document.activeElement===el),true,kind+" double activation");
           assert.equal(await page.$eval(selector,el=>getComputedStyle(el).userSelect),"text");
           await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
@@ -430,6 +431,30 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.equal(await page.$eval(".header",el=>el.getBoundingClientRect().height),headerBefore);
         assert.equal(await page.$eval("#player-volume",el=>{const r=el.getBoundingClientRect();
           return r.width>60&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;}),true);
+        const volumeBefore=Number(await page.$eval("#player-volume",el=>el.value));
+        const vb=await page.$eval("#player-volume",el=>{const r=el.getBoundingClientRect();
+          return {x:r.x,y:r.y,w:r.width,h:r.height};});
+        const start={x:Math.round(vb.x+vb.w*.8),y:Math.round(vb.y+vb.h*.5)};
+        const end={x:Math.round(vb.x+vb.w*.35),y:start.y};
+        if(profile.touch){
+          const touch=await page.createCDPSession();
+          try{
+            await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{...start,id:1}]});
+            await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...end,id:1}]});
+            assert.equal(await page.$eval("#player-volume-panel",el=>el.hidden),false);
+            await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+          }finally{await touch.detach();}
+        }else{
+          await page.mouse.move(start.x,start.y);await page.mouse.down();
+          try{await page.mouse.move(end.x,end.y,{steps:6});
+            assert.equal(await page.$eval("#player-volume-panel",el=>el.hidden),false);
+          }finally{await page.mouse.up();}
+        }
+        const afterVolume=Number(await page.$eval("#player-volume",el=>el.value));
+        assert.notEqual(afterVolume,volumeBefore,"native drag changes actual master volume");
+        assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("audio-lab-output-level")).volume),afterVolume);
+        await page.focus("#player-volume");await page.keyboard.press("End");
+        assert.equal(await page.$eval("#player-volume",el=>el.value),"100");
         await page.click("#granular-pitch-label",{button:"right"});
         assert.equal(await page.$eval("#player-volume-panel",el=>el.hidden),true);
         await page.keyboard.press("Escape");
