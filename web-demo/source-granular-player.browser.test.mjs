@@ -122,8 +122,20 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
         attributeFilter:["data-render-running"]});
     });
     const initialY=initialBox.top+initialBox.height/2;
+    const stoppedFrame=await page.$eval("#wave",e=>e.getAttribute("aria-valuenow"));
+    // Moving an unpressed mouse over either waveform must not initiate a
+    // seek or playback. Only an actual pressed drag may start audition.
+    for(const selector of ["#wave-detail","#wave"]){
+      const b=await page.$eval(selector,e=>{const r=e.getBoundingClientRect();
+        return {left:r.left,top:r.top,width:r.width,height:r.height};});
+      await page.mouse.move(b.left+b.width*.2,b.top+b.height*.5);
+      await page.mouse.move(b.left+b.width*.8,b.top+b.height*.5,{steps:5});
+    }
+    assert.equal(await page.$eval("#wave",e=>e.getAttribute("aria-valuenow")),stoppedFrame);
+    assert.equal(await page.evaluate(()=>Boolean(window.__granularInitPending)),false);
     await page.mouse.move(initialBox.left+initialBox.width*.18,initialY);
     await page.mouse.down();
+    await page.mouse.move(initialBox.left+initialBox.width*.25,initialY);
     await page.waitForFunction(()=>window.__granularInitPending,{timeout:10000});
     await page.evaluate(()=>{
       const set=(id,value)=>{
@@ -189,6 +201,22 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
     assert.ok(Number.isFinite(Number(after.renderRevision)));
     assert.equal(after.note,
       "再生中・反映済み・Granular\n0.000×・+7.123半音");
+
+    // While an audible freeze is running, an unpressed pointer must not
+    // change the actual source frame, pitch, speed or render revision.
+    const snapshot=()=>page.$eval("#granular-optin-status",e=>[
+      e.dataset.renderFrame,e.dataset.renderSpeed,e.dataset.renderPitch,e.dataset.renderRevision]);
+    await page.waitForFunction(()=>document.querySelector("#granular-optin-status")
+      ?.dataset.renderSpeed==="0",{timeout:10000});
+    const frozen=await snapshot();
+    for(const selector of ["#wave-detail","#wave"]){
+      const b=await page.$eval(selector,e=>{const r=e.getBoundingClientRect();
+        return {left:r.left,top:r.top,width:r.width,height:r.height};});
+      await page.mouse.move(b.left+b.width*.2,b.top+b.height*.5);
+      await page.mouse.move(b.left+b.width*.8,b.top+b.height*.5,{steps:5});
+    }
+    await new Promise(resolve=>setTimeout(resolve,150));
+    assert.deepEqual(await snapshot(),frozen,"unpressed hover must not alter audible freeze");
 
     // Actual browser pointer movement, not a synthetic pointerdown fixture:
     // scrub a still-audible 0× granular stream across the waveform. It must

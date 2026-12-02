@@ -497,7 +497,7 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
       sample.pending&&sample.leftPoint&&sample.rightPoint&&sample.leftConnection&&sample.rightConnection&&
       sample.silentPoint&&sample.outsideBlank,"actual stereo sample raster: "+JSON.stringify(sample));
     const {loading,failed,ready,empty}=longRuler.availability;
-    assert.deepEqual([loading.value,loading.busy,loading.text],["loading","true","波形読込中"]);
+    assert.deepEqual([loading.value,loading.busy,loading.text],["loading","true",""]);
     assert.ok(loading.insideBand&&!loading.outsideBand&&
       loading.insideBg.some((v,i)=>v!==loading.outsideBg[i]),JSON.stringify(loading));
     assert.deepEqual([failed.value,failed.busy,failed.text],["unavailable","false","波形未取得"]);

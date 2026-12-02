@@ -65,9 +65,6 @@ const granular={speed:1,pitch:0,railMax:2};
 let detailWaveEditor=null,detailWaveScrubbing=false;
 // Scrub speed temporarily overrides transport; it never edits canonical speed.
 let temporaryScrubSpeed=null,scrubMotionToken=0,scrubMotionFrame=0;
-// A non-pressed mouse hover auditions the source sample under the cursor,
-// without overwriting the user-selected playback speed or model settings.
-let hoverWave=null,hoverLaunching=false;
 const ab={a:0,b:0,enabled:true};
 let loopMarkers=[],markerUndo=null;
 function mainTab(){
@@ -242,7 +239,7 @@ function refreshGranular(changedKind=null){
     slider.min=String(-granular.railMax);slider.max=String(granular.railMax);
     slider.value=String(speedOnRail(granular.speed,granular.railMax));
     slider.setAttribute("aria-valuetext",formatPlaybackSpeed(granular.speed)+"倍");
-    if(document.activeElement!==input)
+    if(document.activeElement!==input||input.readOnly)
       input.value=formatPlaybackSpeed(granular.speed,{editing:true});
     fitInlineNumber(input);
     $("#granular-speed-output").textContent=formatPlaybackSpeed(granular.speed)+"×";
@@ -257,7 +254,7 @@ function refreshGranular(changedKind=null){
   if(changedKind===null||changedKind==="pitch"){
     const slider=$("#granular-pitch"),input=$("#granular-pitch-value");
     slider.value=String(granular.pitch);
-    if(document.activeElement!==input)input.value=String(granular.pitch);
+    if(document.activeElement!==input||input.readOnly)input.value=String(granular.pitch);
     fitInlineNumber(input);
     $("#granular-pitch-output").textContent=granular.pitch.toFixed(1)+" 半音";
   }
@@ -420,6 +417,7 @@ if(PLAYER_GRANULAR_AVAILABLE){
     return [...(kind==="pitch"?[1,0]:[0]),
       ...Array.from({length:precision},(_,i)=>-i-1)];
   };
+  const wheelActions={};
   for(const k of ["speed","pitch"]){
     const slider=$("#granular-"+k),input=$("#granular-"+k+"-value");
     slider.addEventListener("input",()=>editGranular(k,slider.value));
@@ -438,21 +436,14 @@ if(PLAYER_GRANULAR_AVAILABLE){
     input.setAttribute("aria-haspopup","dialog");
     input.setAttribute("aria-controls","vr-wheel-overlay");
     input.setAttribute("aria-expanded","false");
-    input.title="タップ・クリックで桁ロール。Tabで数値入力、Alt+↓で桁ロール";
+    input.title="ダブルクリックで数値編集。長押し・右クリックでメニュー、Alt+↓で桁ロール";
     const openWheel=()=>{
       if(input.disabled||wheel.isOpen())return;
       wheel.open({key:k,label:k==="speed"?"速度":"音程",
         value:granular[k],places:wheelPlaces(k,granular[k]),
         signed:true,trigger:input});
     };
-    // Pointer input opens the wheel, not the native on-screen keyboard.
-    // Keyboard focus/typing remains an exact-value route (no rounding).
-    input.addEventListener("pointerdown",event=>{
-      if(event.button===0&&!event.shiftKey)event.preventDefault();
-    });
-    input.addEventListener("click",event=>{
-      if(!event.shiftKey){event.preventDefault();openWheel();}
-    });
+    wheelActions[k]=openWheel;
     input.addEventListener("keydown",event=>{
       if(event.altKey&&event.key==="ArrowDown"){
         event.preventDefault();openWheel();
@@ -468,13 +459,53 @@ if(PLAYER_GRANULAR_AVAILABLE){
           granular.railMax=validateSpeedRailRange(range);refreshGranular("speed");
         }
       })),
-      {label:"速度を1倍に戻す",onSelect:()=>editGranular("speed","1")}
+      {label:"速度を1倍に戻す",onSelect:()=>editGranular("speed","1")},
+      ...(wheelActions.speed?[{label:"桁ロール",onSelect:wheelActions.speed}]:[])
     ]});
-  attachParameterContextMenu({doc:document,targets:[$("#granular-pitch-label")],
+  attachParameterContextMenu({doc:document,targets:[$("#granular-pitch-label"),$("#granular-pitch-value")],
     suppressClickAfterHold:true,getItems:()=>[
-      {label:"音程を0半音に戻す",onSelect:()=>editGranular("pitch","0")}
+      {label:"音程を0半音に戻す",onSelect:()=>editGranular("pitch","0")},
+      ...(wheelActions.pitch?[{label:"桁ロール",onSelect:wheelActions.pitch}]:[])
     ]});
   refreshGranular();
+}
+// One activation policy for normal player/model inline numeric values.
+function bindDirectActivation(node,activate,isEditing=()=>false){
+  let tap=0,down=0;
+  node.addEventListener("pointerdown",event=>{
+    down=performance.now();
+    if(event.button===0&&!isEditing())event.preventDefault();
+  });
+  node.addEventListener("dblclick",event=>{if(event.button===0&&!isEditing()){event.preventDefault();activate();}});
+  node.addEventListener("click",event=>{
+    if(isEditing())return;
+    if(event.pointerType==="touch"||event.sourceCapabilities?.firesTouchEvents){
+      const now=performance.now();
+      if(now-down>350){tap=0;return;}
+      if(tap&&now-tap<350){tap=0;activate();}else tap=now;
+    }
+  });
+  node.addEventListener("keydown",event=>{
+    if(!isEditing()&&(event.key==="Enter"||event.key==="F2")){
+      event.preventDefault();activate();
+    }
+  });
+}
+for(const input of document.querySelectorAll(".inline-number input[type=number]")){
+  input.readOnly=true;
+  bindDirectActivation(input,()=>{
+    if(input.disabled)return;
+    input.readOnly=false;input.focus();input.select();
+  },()=>!input.readOnly);
+  input.addEventListener("blur",()=>{input.readOnly=true;});
+  // In explicit edit mode native text selection and its menu belong to the
+  // editor, not the shared parameter menu. The normal value stays selectable
+  // only after activation. Capture before the existing menu target handlers.
+  for(const eventType of ["pointerdown","contextmenu"])
+    input.addEventListener(eventType,event=>{if(!input.readOnly)event.stopImmediatePropagation();},true);
+  input.addEventListener("keydown",event=>{
+    if(!event.defaultPrevented&&!input.readOnly&&event.key==="Enter"){event.preventDefault();input.blur();}
+  });
 }
 // Playback / model tab navigation owns presentation only. Existing song,
 // transport, output node, typed edits, research settings stay mounted.
@@ -662,7 +693,11 @@ function applyABRange(next,{enabled=ab.enabled,hint="A/B区間を更新しまし
 }
 // One transient precision surface, with a source-fenced draft. No input
 // is sent to playback/loop state until the user explicitly applies it.
-const precisionDialog=$("#source-precision");
+const precisionPanel=$("#source-precision");
+function closePrecision(){
+  precisionPanel.hidden=true;precisionPanel.removeAttribute("open");precisionDraft=null;
+  $("#position-options").setAttribute("aria-expanded","false");
+}
 const precisionTarget=$("#precision-target"),precisionSample=$("#precision-sample"),
   precisionTime=$("#precision-time"),precisionApply=$("#precision-apply"),
   precisionInfo=$("#precision-info");
@@ -731,11 +766,13 @@ function loadPrecisionTarget(){
   precisionSample.min=String(min);precisionSample.max=String(max);
   showPrecision();
 }
-$("#elapsed").addEventListener("click",()=>{
-  if(!hasAudioSource()||precisionDialog.open)return;
+$("#position-options").addEventListener("click",()=>{
+  if(!hasAudioSource())return;
+  if(!precisionPanel.hidden){closePrecision();return;}
   precisionDraft={source:state.source||state.dry,frames:sourceFrames(),rate:state.decoded.sampleRate,
     loop:{...ab},markers:loopMarkers,markerFrame:null,position:currentSourceFrame(),frame:0,valid:true};
-  precisionTarget.value="seek";loadPrecisionTarget();precisionDialog.showModal();
+  precisionTarget.value="seek";loadPrecisionTarget();precisionPanel.hidden=false;precisionPanel.setAttribute("open","");
+  $("#position-options").setAttribute("aria-expanded","true");
 });
 precisionTarget.addEventListener("change",()=>{if(precisionDraft)loadPrecisionTarget();});
 $("#precision-marker-select").addEventListener("change",()=>{
@@ -754,6 +791,31 @@ function seekPrecisionFrame(frame,rate){
   if(state.player)seek(seconds);else state.seek=seconds;
   refreshStatusSeek();
 }
+const clockEdit=$("#elapsed-edit");
+let clockDraft=null;
+function finishClockEdit(commit){
+  if(!clockDraft)return;
+  const draft=clockDraft;clockDraft=null;
+  if(commit&&precisionSourceCurrent(draft)){
+    try{
+      const frame=parseSourceFrameInput(clockEdit.value,{unit:"time",sourceRate:draft.rate,min:0,max:draft.frames-1});
+      seekPrecisionFrame(frame,draft.rate);
+    }catch{ /* Invalid edit never changes the transport. */ }
+  }
+  clockEdit.hidden=true;$("#elapsed").hidden=false;
+}
+bindDirectActivation($("#elapsed"),()=>{
+  if(!hasAudioSource()||clockDraft)return;
+  clockDraft={source:state.source||state.dry,frames:sourceFrames(),rate:state.decoded.sampleRate};
+  clockEdit.value=fmtTime(currentSourceFrame()/clockDraft.rate,Math.min(8,Math.ceil(Math.log10(clockDraft.rate))+1));
+  $("#elapsed").hidden=true;clockEdit.hidden=false;clockEdit.focus();clockEdit.select();
+});
+clockEdit.addEventListener("keydown",event=>{
+  if(event.key==="Enter"||event.key==="Escape"){
+    event.preventDefault();finishClockEdit(event.key==="Enter");$("#elapsed").focus();
+  }
+});
+clockEdit.addEventListener("blur",()=>finishClockEdit(true));
 function precisionMarkerCommand(command){
   const draft=precisionDraft;
   if(!draft||!precisionSourceCurrent(draft)||draft.markers!==loopMarkers){
@@ -777,7 +839,7 @@ function precisionMarkerCommand(command){
     if(frame===null)return;
     seekPrecisionFrame(frame,draft.rate);
   }
-  precisionDialog.close();
+  closePrecision();
 }
 for(const command of ["prev","next","jump","remove","loop","undo","clear"])
   $("#precision-marker-"+command).addEventListener("click",()=>precisionMarkerCommand(command));
@@ -798,10 +860,10 @@ for(const [id,direction] of [["#precision-minus",-1],["#precision-plus",1]])
     precisionDraft.frame=incrementCanonical(precisionDraft.frame,1,direction,min,max);
     showPrecision();
   });
-$("#precision-cancel").addEventListener("click",()=>precisionDialog.close());
-// close is dispatched asynchronously. A new modal session may already
-// be open when a prior session's close event arrives.
-precisionDialog.addEventListener("close",()=>{if(!precisionDialog.open)precisionDraft=null;});
+$("#precision-cancel").addEventListener("click",()=>closePrecision());
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&!precisionPanel.hidden){closePrecision();event.preventDefault();}
+});
 $("#precision-form").addEventListener("submit",event=>{
   event.preventDefault();
   const draft=precisionDraft,target=precisionTarget.value;
@@ -821,7 +883,7 @@ $("#precision-form").addEventListener("submit",event=>{
   }else if(target==="shift"){
     applyABRange(precisionRange());
   }else editAB(target,String(draft.frame));
-  precisionDialog.close();
+  closePrecision();
 });
 function setLoopEndpoint(edge,frame=currentSourceFrame()){
   if(!hasAudioSource())return;
@@ -1240,7 +1302,7 @@ let activeWavePointer=null;
 function playPosition(){
   // During a native gesture the latest finger/mouse position is the UI source
   // of truth; callback progress/command ACK can lag behind the dragged point.
-  if(activeWavePointer!==null||detailWaveScrubbing||hoverWave!==null)return state.seek;
+  if(activeWavePointer!==null||detailWaveScrubbing)return state.seek;
   if(!state.player||!state.ctx||!duration())return state.seek;
   if(state.player.labStream)return state.player.stream.sourcePositionAt();
   if(state.player.rawPCM){
@@ -1264,7 +1326,7 @@ function playPosition(){
 // transport control: a prediction must NEVER become a seek command.
 function displayPlayPosition(){
   const p=state.player;
-  if(activeWavePointer!==null||detailWaveScrubbing||hoverWave!==null||
+  if(activeWavePointer!==null||detailWaveScrubbing||
      !p?.rawPCM||p.paused||!state.ctx||!state.decoded||!hasAudioSource())
     return playPosition();
   const progress=p.pcmBridge?.latest;
@@ -1286,9 +1348,10 @@ function paintPlayhead(force=false){
   const time=fmtTime(seconds);
   if(clock.textContent!==time){
     clock.textContent=time;
-    clock.setAttribute("aria-label","位置・区間・目印を精密指定："+time);
+    clock.setAttribute("aria-label","再生位置："+time);
   }
   if(clock.disabled!==!hasAudioSource())clock.disabled=!hasAudioSource();
+  $("#position-options").disabled=clock.disabled;
   const overview=$("#wave"),n=sourceFrames();
   for(const [name,value] of [["aria-valuemax",String(Math.max(0,n-1))],
     ["aria-valuenow",String(clamp(Math.round(seconds*(state.decoded?.sampleRate||48000)),0,Math.max(0,n-1)))],
@@ -1305,58 +1368,6 @@ function refreshPlayhead(){
   state.raf=requestAnimationFrame(()=>{
     state.raf=0;refreshPlayhead();
   });
-}
-function waveHoverEnd(owner,restore=true){
-  if(hoverWave?.owner!==owner)return;
-  clearTimeout(hoverWave.idleTimer);
-  hoverWave=null;
-  if(restore)waveformScrubMotion(0,"release");
-}
-function waveHoverSample(owner,sourceFrame){
-  // Only a real, unpressed mouse over a playable granular track is a hover.
-  // Never silently switch a selected Rust/Worker/Dry engine, or unpause after
-  // the user explicitly paused playback.
-  if(!hasAudioSource()||precisionDialog.open||activeWavePointer!==null||detailWaveScrubbing||
-     !isPCMModel(lab.mode)||
-     (!state.player&&mainTab()!=="player")||
-     (state.player&&(!state.player.rawPCM||!state.player.granular||
-       state.player.paused)))return false;
-  if(!state.player&&navigator.userActivation &&
-     !navigator.userActivation.hasBeenActive&&state.ctx?.state!=="running"){
-    setPlayerProcessingStatus("failed",{transport:"stopped"});
-    setPlayerProcessingDetail("ブラウザの音声開始制限。最初に再生を押してください。");
-    return false;
-  }
-  const frame=clamp(Math.round(sourceFrame),0,sourceFrames()-1);
-  const now=performance.now();
-  if(hoverWave?.owner!==owner){
-    if(hoverWave)waveHoverEnd(hoverWave.owner,false);
-    hoverWave={owner,lastFrame:frame,lastTime:now,
-      velocity:0,idleTimer:null};
-    waveformScrubMotion(0,"hold",frame);
-  }else{
-    const h=hoverWave;
-    const speed=scrubSpeed(h.lastFrame,frame,now-h.lastTime,
-      state.decoded.sampleRate);
-    h.lastFrame=frame;h.lastTime=now;h.velocity=speed;
-    waveformScrubMotion(speed,"move",frame);
-  }
-  state.seek=frame/state.decoded.sampleRate;
-  refreshStatusSeek();
-  const h=hoverWave;
-  clearTimeout(h.idleTimer);
-  h.idleTimer=setTimeout(()=>{
-    if(hoverWave===h){
-      h.velocity=0;waveformScrubMotion(0,"hold",h.lastFrame);
-    }
-  },90);
-  if(!state.player&&!hoverLaunching){
-    hoverLaunching=true;
-    void play("player",state.seek).catch(error=>{
-      message("ホバー試聴の開始に失敗: "+error.message,"error");
-    }).finally(()=>{hoverLaunching=false;});
-  }
-  return true;
 }
 function waveFrameFromPointer(e){
   if(!hasAudioSource())return 0;
@@ -1395,9 +1406,6 @@ waveSurface.addEventListener("pointerdown",e=>{
   if(activeWavePointer!==null)return;
   if((GRANULAR_EXPERIMENT||mainTab()==="player"&&isPCMModel(lab.mode))&&e.isTrusted&&
      (!state.player||(state.player.rawPCM&&state.player.granular))){
-    // A deliberate press takes ownership from hover; no hover-leave easing
-    // may race with this finger/mouse drag's first 0× hold.
-    waveHoverEnd("overview",false);
     cancelTemporaryScrub(false);
     activeWavePointer=e.pointerId;
     const frame=waveFrameFromPointer(e),now=performance.now();
@@ -1419,18 +1427,6 @@ if(PLAYER_GRANULAR_AVAILABLE){
   $("#wave-hint").textContent="波形を押したまま動かしてスクラブ";
   waveSurface.setAttribute("aria-label",
     "波形をタップまたはドラッグして音源位置を移動");
-  const overviewHover=e=>{
-    if(!e.isTrusted||e.pointerType!=="mouse"||e.buttons!==0||
-       activeWavePointer!==null)return;
-    if(waveHoverSample("overview",waveFrameFromPointer(e)))e.preventDefault();
-  };
-  // Layout/overlay dismissal can emit pointerenter without physical
-  // mouse movement. Only a genuine movement starts audible audition.
-  waveSurface.addEventListener("pointermove",overviewHover);
-  waveSurface.addEventListener("pointerleave",e=>{
-    if(e.pointerType==="mouse"&&activeWavePointer===null)
-      waveHoverEnd("overview");
-  });
   waveSurface.addEventListener("pointermove",e=>{
     if(activeWavePointer!==e.pointerId||!overviewGesture)return;
     const g=overviewGesture,now=performance.now(),frame=waveFrameFromPointer(e);
@@ -1496,8 +1492,6 @@ detailWaveEditor=createPlayerWaveEditor({
   getPosition:()=>displayPlayPosition(),
   getMarkers:()=>loopMarkers,
   onScrubMotion:waveformScrubMotion,
-  onHoverFrame:frame=>waveHoverSample("detail",frame),
-  onHoverEnd:restore=>waveHoverEnd("detail",restore),
   onScrubState:active=>{
     // Running Worklet source time can be ahead of the last commanded seek.
     // Capture it BEFORE selecting gesture-owned state.seek, or the central
@@ -1507,7 +1501,7 @@ detailWaveEditor=createPlayerWaveEditor({
   },
   onStart:seconds=>{
     if(!hasAudioSource()||state.player)return;
-    // A non-hover gesture begins audible preview only after actual movement.
+    // A pressed gesture begins audible preview only after actual movement.
     // Start at its moved sample, not the stale pre-touch cursor.
     void play(preferredWaveMode(),Number.isFinite(seconds)?seconds:state.seek)
       .catch(error=>message("スクラブ再生失敗: "+error.message,"error"));
@@ -1530,7 +1524,7 @@ detailWaveEditor=createPlayerWaveEditor({
 $("#wave").addEventListener("keydown",e=>{
   if(!hasAudioSource()||e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==="Enter"||e.key===" "){
-    e.preventDefault();$("#elapsed").click();return;
+    e.preventDefault();$("#position-options").click();return;
   }
   const rate=state.decoded.sampleRate,frame=keyboardSourceFrame(e.key,currentSourceFrame(),sourceFrames(),2*rate);
   if(frame===null)return;
@@ -1538,7 +1532,7 @@ $("#wave").addEventListener("keydown",e=>{
 });
 $("#wave-detail").addEventListener("keydown",e=>{
   if(!hasAudioSource()||e.ctrlKey||e.metaKey||e.altKey)return;
-  if(e.key==="Enter"||e.key===" "){e.preventDefault();$("#elapsed").click();}
+  if(e.key==="Enter"||e.key===" "){e.preventDefault();$("#position-options").click();}
 });
 async function context(){
   try{if(navigator.audioSession)navigator.audioSession.type="playback";}catch{}
@@ -1815,7 +1809,6 @@ async function mediaBridge(player){
   }
 }
 async function stop(){
-  if(hoverWave)waveHoverEnd(hoverWave.owner,false);
   cancelTemporaryScrub(false);
   // Fence any pending async AudioContext/WASM/Worklet launch. A successful
   // file replacement and explicit stop must never be undone by an old click.
@@ -2878,9 +2871,21 @@ drop.addEventListener("keydown",e=>{
     e.preventDefault();$("#audio-file").click();
   }
 });
-drop.addEventListener("dragover",e=>{e.preventDefault();drop.classList.add("hover");});
-drop.addEventListener("dragleave",()=>drop.classList.remove("hover"));
-drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("hover");load(e.dataTransfer.files[0]);});
+// Accept OS file drags anywhere in the workspace, not only over the
+// small picker. Keep the existing source replacement/validation owner.
+const isFileDrag=e=>Array.from(e.dataTransfer?.types??[]).includes("Files");
+document.addEventListener("dragover",e=>{
+  if(!isFileDrag(e))return;
+  e.preventDefault();e.dataTransfer.dropEffect="copy";drop.classList.add("hover");
+});
+document.addEventListener("dragleave",e=>{
+  if(!e.relatedTarget)drop.classList.remove("hover");
+});
+document.addEventListener("drop",e=>{
+  if(!isFileDrag(e))return;
+  e.preventDefault();drop.classList.remove("hover");
+  const file=e.dataTransfer.files[0];if(file)void load(file);
+});
 
 // WAV export deliberately stays OFFLINE; not required by live playback.
 controls.render.addEventListener("click",()=>{
@@ -3137,7 +3142,7 @@ const labShortValue=$("#lab-short-value"),labLongValue=$("#lab-long-value"),
   labWindowsValue=$("#lab-windows-value"),labPeriodValue=$("#lab-period-cycles-value");
 const syncLabInput=(input,value,disabled)=>{
   input.disabled=disabled;
-  if(document.activeElement!==input)input.value=String(value);
+  if(document.activeElement!==input||input.readOnly)input.value=String(value);
 };
 const selectedPeriodCycles=()=>2**Number(labPeriod.value);
 function labStatusText(text){labStatus.textContent=text;}
@@ -3364,7 +3369,7 @@ function liveSliderValue(){
   $("#lab-period-cycles-output").textContent=String(period)+"周期";
   for(const [field,value] of [[labShortValue,short],[labLongValue,long],
     [labWindowsValue,windows],[labPeriodValue,period]])
-    if(document.activeElement!==field)field.value=String(value);
+    if(document.activeElement!==field||field.readOnly)field.value=String(value);
 }
 [labShort,labLong,labWindows,labPeriod].forEach(node=>node.addEventListener("input",liveSliderValue));
 [labShort,labLong,labWindows,labPeriod].forEach(node=>mountRangeStepButtons(node));

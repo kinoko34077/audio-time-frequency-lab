@@ -1680,7 +1680,7 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 #elapsed{pointer-events:auto;border:0;background:transparent;padding:0 5px;color:inherit;font:inherit;
   text-decoration:underline dotted;text-underline-offset:2px;border-radius:3px}
 #elapsed:disabled{opacity:1;text-decoration:none;cursor:default}
-#source-precision[open]{height:fit-content;width:min(92vw,390px);max-height:92dvh}
+#source-precision[open]{height:auto;width:100%;max-width:none;min-width:0;position:static;border:1px solid #36515a;border-radius:7px;margin:4px 0;background:#0c1e24}
 #precision-form{display:flex;flex-direction:column;min-height:0}
 #source-precision .settings-body{padding:9px 12px;min-height:0;overflow:auto}
 #source-precision input{width:100%;min-width:0;background:#0c1e24;color:inherit;
@@ -1700,18 +1700,21 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 .wave-data-status{display:none;position:absolute;bottom:7px;left:6px;z-index:6;
   pointer-events:none;font:10px/1.2 ui-monospace,monospace;color:#e0c89b;
   background:#0a1e27d9;padding:2px 3px;border-radius:3px}
-.wave-detail-wrap[data-waveform-availability="loading"] .wave-data-status,
 .wave-detail-wrap[data-waveform-availability="unavailable"] .wave-data-status{display:block}
 
 .precision-marker-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:5px}
 .precision-marker-actions button{min-width:0;padding:6px 4px;font-size:12px}
 #precision-marker-select{font-size:16px}
 
-#elapsed:not(:disabled)::after{content:" · 精密指定";font-size:10px;color:#9fd8c7}
+#elapsed-edit{pointer-events:auto;width:13ch;min-width:0;font:inherit;color:inherit;background:#10262d;border:1px solid #6ccbb3;border-radius:3px;padding:2px 4px}
+#elapsed-edit[hidden],#elapsed[hidden],#source-precision[hidden]{display:none!important}
+#position-options{pointer-events:auto;background:transparent;border:0;color:inherit;padding:0 5px;font:inherit}
+.inline-number input[readonly]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:context-menu;touch-action:manipulation}
+.inline-number input:not([readonly]){user-select:text;-webkit-user-select:text}
 
 /* One shared transport surface, unchanged play/shuttle targets. */
-.player-output-level{display:grid;grid-template-columns:56px minmax(0,1fr) 44px;gap:6px;
-  align-items:center;width:min(100%,360px);margin:2px auto 5px;font:11px/1.2 ui-monospace,monospace}
+.player-output-level{display:grid;grid-template-columns:36px minmax(34px,112px) 34px;gap:4px;
+  align-items:center;flex:0 1 190px;min-width:108px;max-width:190px;margin:0;font:10px/1.2 ui-monospace,monospace}
 .player-output-level input[type=range]{width:100%;min-width:0;min-height:30px;margin:0;accent-color:#70e6bb}
 .player-output-level button{padding:2px 4px;min-height:30px;min-width:0;font-size:11px}
 .player-output-level button[aria-pressed="true"]{background:#62d7b7;color:#062b24;border-color:#62d7b7}
