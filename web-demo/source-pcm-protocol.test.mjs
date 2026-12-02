@@ -387,3 +387,33 @@ test("in-place model switch retains clock and PCM and rejects an invalid choice"
   assert.ok(messages.some(x=>x.type==="error"&&x.requestId===4));
   assert.equal(p.processingMode,"spectral");assert.equal(p.running,true);
 });
+
+test("model candidate misses or throws without interrupting old output",()=>{
+  const {p,messages}=processor({sourceFrames:32768,sourceSampleRate:48000,
+    channelCount:1,startFrame:4096,speed:.5,processingMode:"pv",pitchSemitones:3});
+  const pcm=Float32Array.from({length:16384},(_,i)=>.25*Math.sin(2*Math.PI*440*i/48000));
+  p.port.onmessage({data:{type:"window",start:0,channels:[pcm],requestId:1}});
+  p.port.onmessage({data:{type:"command",op:"play",requestId:2}});
+  for(let i=0;i<24;i++)p.process([],[[new Float32Array(128)]]);
+  const before=p.renderer.timeline.state.sourceFrame;
+  let attempts=0;
+  p.makeSynth=()=>({state:{pitchSemitones:3},reset(){},
+    render(){attempts++;return {missingFrames:128,firstMissingFrame:24000};}});
+  p.port.onmessage({data:{type:"model-select",mode:"spectral",requestId:3}});
+  for(let i=0;i<8;i++){
+    const out=[new Float32Array(128)];p.process([],[out]);
+    assert.ok(out[0].some(x=>Math.abs(x)>.01),"old PCM remains audible");
+  }
+  assert.equal(attempts,1,"do not retry expensive initialization before PCM arrives");
+  assert.equal(p.processingMode,"pv");
+  assert.equal(p.renderer.statistics.missingFrames,0);
+  assert.equal(p.renderer.timeline.state.sourceFrame,before+512);
+  assert.ok(messages.some(x=>x.type==="need-window"&&x.frame===24000));
+  p.makeSynth=()=>({state:{pitchSemitones:3},render(){throw Error("candidate failed");}});
+  p.port.onmessage({data:{type:"model-select",mode:"spectral",requestId:4}});
+  assert.ok(messages.some(x=>x.type==="command-accepted"&&x.requestId===3&&x.stale));
+  const out=[new Float32Array(128)];p.process([],[out]);
+  assert.ok(out[0].some(x=>Math.abs(x)>.01));
+  assert.ok(messages.some(x=>x.type==="error"&&x.requestId===4&&x.message==="candidate failed"));
+  assert.equal(p.processingMode,"pv");assert.equal(p.running,true);
+});

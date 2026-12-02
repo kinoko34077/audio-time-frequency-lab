@@ -968,8 +968,8 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
       e.kind==="worklet"&&e.name==="frequency-warp-rust")),false,
       "Rust primary playback must not launch its separate legacy Worklet");
     // The Rust FFT size is fixed when its WASM renderer is constructed. A
-    // live long-window edit must rebuild the same shared PCM route so the new
-    // setting reaches the DSP instead of changing only the visible control.
+    // live long-window edit replaces only the synth, retaining the shared
+    // PCM node and transport rather than changing only the visible control.
     await page.click("#main-tab-model");
     const nodeStartsBeforeLongChange=Number(await page.$eval("#rt-telemetry",
       el=>el.dataset.pcmNodeStarts));

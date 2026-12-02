@@ -183,7 +183,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           this.cancelModelSwitch();
           const next=this.makeSynth(m.mode,{...m,pitchSemitones:this.synth.state.pitchSemitones});
           if(!next)throw Error("new synth unavailable");
-          this.modelSwitch={synth:next,mode:m.mode,requestId:m.requestId};
+          this.modelSwitch={synth:next,mode:m.mode,requestId:m.requestId,waitFrame:null};
           if(!this.running||this.renderer.timeline.state.ended)
             this.commitModelSwitch(this.renderer.timeline.state);
           return;
@@ -210,6 +210,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           this.renderer.beginOutputTransition();
           const st=this.renderer.timeline.seek(m.frame);
           this.synth?.reset();
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
           this.pendingRequest=null;
           this.queueRenderReceipt(m.requestId,st);
           this.port.postMessage({type:"command-accepted",
@@ -240,6 +241,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             throw RangeError("scratch source window missing");
           const previous=t.state.sourceFrame;
           const st=t.scrub(m.frame,m.speed);
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
           // Ordinary near-sample scrubs must stay responsive. A large jump
           // has no continuous source PCM phase to splice directly.
           if(Math.abs(st.sourceFrame-previous)>128)
@@ -265,6 +267,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           const st=this.renderer.applyLoopConfiguration(
             m.a,m.b,m.enabled,m.endpoints
           );
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
           const preserve=(this.processingMode==="pv"||this.processingMode==="spectral")&&
             st.sourceFrame===previousFrame;
           if(!preserve){
@@ -338,7 +341,10 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
         const refillInvalidated=m.op==="seek"||m.op==="bounds"||
           m.op==="loop"||m.op==="pitch"||
           (m.op==="speed"&&Math.sign(previousSpeed)!==Math.sign(t.state.speed));
-        if(refillInvalidated)this.pendingRequest=null;
+        if(refillInvalidated){
+          this.pendingRequest=null;
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
+        }
         const st=t.state;
         this.queueRenderReceipt(m.requestId,st);
         this.port.postMessage({type:"command-accepted",requestId:m.requestId,op:m.op,
@@ -445,12 +451,18 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       return true;
     }
     let missing;
-    if(this.modelSwitch){
+    if(this.modelSwitch&&(this.modelSwitch.waitFrame===null||
+       this.renderer.hasFrame(this.modelSwitch.waitFrame))){
       const change=this.modelSwitch,state=this.renderer.timeline.state;
       const result=this.renderer.renderModelTransition(out,this.synth,change.synth);
       missing=result.missing;
       if(result.switched)this.commitModelSwitch(state);
-      else if(!missing)this.request(result.candidateMissing);
+      else if(result.candidateError||!Number.isSafeInteger(result.candidateMissing)){
+        this.modelSwitch=null;
+        try{change.synth.dispose?.();}catch{}
+        this.port.postMessage({type:"error",requestId:change.requestId,
+          message:result.candidateError||"replacement model did not identify missing PCM"});
+      }else change.waitFrame=result.candidateMissing;
     }else missing=this.processingMode==="worker"?
       this.renderer.renderBuffered(out):
       this.processingMode==="spectral"||this.processingMode==="pv"?
@@ -486,6 +498,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       this.request(this.renderer.firstMissingFrame);
       this.lastMissing=missing;
     }
+    if(!missing&&this.modelSwitch?.waitFrame!=null)
+      this.request(this.modelSwitch.waitFrame);
     if(this.blocks%8===0){
       if(this.processingMode!=="worker")
         this.request(this.renderer.needsSourceWindow(4096,this.synth?.sourceContext));

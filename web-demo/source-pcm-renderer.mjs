@@ -148,9 +148,10 @@ export function createSourcePCMRenderer({
     let result=sourceFrameAt?
       engine.render(output,state,readFrame,sourceFrames,sourceFrameAt):
       engine.render(output,state,readFrame,sourceFrames);
-    let switched=false,candidateMissing=null;
+    let switched=false,candidateMissing=null,candidateError=null;
     if(replacement){
       const candidate=output.map(ch=>new Float32Array(ch.length));
+      try{
       const next=replacement.render(candidate,state,readFrame,sourceFrames,timeline.sourceFrameAt);
       if(next.missingFrames===0){
         // Both engines render at the same read-only cursor; advance once.
@@ -164,6 +165,11 @@ export function createSourcePCMRenderer({
         candidateMissing=next.firstMissingFrame;
         replacement.reset();
       }
+      }catch(error){
+        // The old block has already been generated at the correct cursor.
+        // A broken candidate must not kill the still-valid audio processor.
+        candidateError=error?.message||String(error);
+      }
     }
     firstMissingFrame=result.firstMissingFrame;
     const identityMisses=blendNeutralPCM(output,state,
@@ -174,7 +180,7 @@ export function createSourcePCMRenderer({
     renderedFrames+=output[0].length;
     timeline.advance(output[0].length);
     rememberLastAudible(output);
-    return replacement?{missing:misses,switched,candidateMissing}:misses;
+    return replacement?{missing:misses,switched,candidateMissing,candidateError}:misses;
   }
   const api={
     renderModelTransition(output,oldEngine,newEngine){
