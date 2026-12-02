@@ -403,7 +403,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.equal(await page.$eval("#granular-speed-value",el=>el.readOnly),true);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.readOnly),true);
         assert.equal(await page.$eval("#granular-pitch-value",el=>getComputedStyle(el).userSelect),"none");
-        for(const [kind,edited,original] of [["speed","0.625","-1.237"],["pitch","-3.25","7.1234"]]){
+        for(const [kind,edited,original] of [["speed","0.62","-1.237"],["pitch","-3.2","7.1234"]]){
           const selector="#granular-"+kind+"-value";
           // Real two independent pointer sequences, not clickCount:2 or
           // direct DOM mutation. Verify typed values and canonical slider.

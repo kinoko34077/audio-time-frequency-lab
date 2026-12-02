@@ -543,6 +543,7 @@ for(const input of document.querySelectorAll(".inline-number input[type=number]"
   bindDirectActivation(input,()=>{
     if(input.disabled)return;
     original=input.value;
+    if(document.activeElement===input)input.blur();
     input.readOnly=false;input.focus();
     // The input must be writable before focus (including an already focused
     // readonly mobile field). select() is optional on numeric controls.
