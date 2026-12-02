@@ -554,9 +554,10 @@ test("full real CC0 stereo orchestral song: three musical sections, L/R output, 
 /* #113/#36: a finite normal-use audit, not a synthetic scheduler fault injection.
  * Reuse the complete verified CC0 song and real staged default player.
  * Keep the encoded derivative outside _site and do not publish it.
- * Report deficits rather than making an arbitrary performance threshold a gate.
+ * Gate explicit operation failures, missing PCM and observed output errors.
+ * Mouse and touch are separate actual default-player journeys.
  */
-test("normal player PV: continuous controls, distant seek and A/B with a full compressed stereo song",{
+for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mouse":"mobile touch"}: continuous controls, distant seek and A/B with a full compressed stereo song`,{
   timeout:90000
 },async()=>{
   assert.equal(createHash("sha256").update(await readFile(FILE)).digest("hex"),PINNED_SHA);
@@ -576,8 +577,8 @@ test("normal player PV: continuous controls, distant seek and A/B with a full co
         "--autoplay-policy=no-user-gesture-required","--mute-audio"]
     });
     const page=await browser.newPage(),errors=[],contexts=[];
-    await page.setViewport({width:412,height:915,deviceScaleFactor:2,
-      isMobile:true,hasTouch:true});
+    await page.setViewport(desktop?{width:1280,height:800,deviceScaleFactor:1}:
+      {width:412,height:915,deviceScaleFactor:2,isMobile:true,hasTouch:true});
     page.on("pageerror",e=>errors.push(e.message));
     cdp=await page.createCDPSession();
     cdp.on("WebAudio.contextCreated",({context})=>contexts.push(context));
@@ -690,11 +691,20 @@ test("normal player PV: continuous controls, distant seek and A/B with a full co
     };
     const tap=async(selector,fraction=.5,id=1)=>{
       const p=await point(selector,fraction,id);
+      if(desktop){await page.mouse.click(p.x,p.y);return;}
       await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[p]});
       await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     };
     const drag=async(selector,from,to,id=2,y=.5)=>{
       const start=await point(selector,from,id,y),end=await point(selector,to,id,y);
+      if(desktop){
+        await page.mouse.move(start.x,start.y);await page.mouse.down();
+        try{for(let i=1;i<=18;i++){
+          await page.mouse.move(Math.round(start.x+(end.x-start.x)*i/18),start.y);
+          await sleep(18);
+        }}finally{await page.mouse.up();}
+        return;
+      }
       await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[start]});
       try{
         for(let i=1;i<=18;i++){
@@ -726,7 +736,7 @@ test("normal player PV: continuous controls, distant seek and A/B with a full co
       const byPhase={};
       const phaseFor=p=>byPhase[p]??={tx:0,rx:0,refills:0,discardedRefillResponses:0,
         missingDelta:0,errors:[],renderLatencies:[],maxProgressIntervalMs:0,
-        observedPitches:[],observedSpeeds:[],audioSamples:0,nonzeroAudioSamples:0};
+        observedPitches:[],observedSpeeds:[],audioSamples:0,nonzeroAudioSamples:0,nonfiniteAudioSamples:0};
       const tx=new Map(),accepted=new Set(),last=new Map();
       for(const e of a.events){
         const p=phaseFor(e.phase),key=e.node+":"+e.requestId;
@@ -764,6 +774,7 @@ test("normal player PV: continuous controls, distant seek and A/B with a full co
       for(const sample of a.audio){
         const p=phaseFor(sample.phase);p.audioSamples++;
         if(sample.values.some(v=>v.rms>1e-4))p.nonzeroAudioSamples++;
+        if(sample.values.some(v=>!v.finite))p.nonfiniteAudioSamples++;
       }
       return {byPhase,nodeCount:a.nodeCount,ui:a.ui,
         audioRoutes:a.paths.map(p=>p.kind),mute:a.audit,
@@ -784,14 +795,185 @@ test("normal player PV: continuous controls, distant seek and A/B with a full co
       limits:"Host receipt time and sampled graph capacity are not DAC time; sparse analyser does not prove all PCM continuity."}));
     assert.ok(report.mute.mutedOutputRoutes>0&&
       report.mute.audioOutputMuteGains.every(v=>v===0),"audio must stay muted");
-    // Only the validity of the audit is a gate here. Product failures
-    // (missing frames, errors, late/mismatched settings) remain findings.
+    // Actual expected outcomes, not just successful telemetry collection.
+    const findings=[];
+    for(const p of phases){
+      const evidence=report.byPhase[p.phase];
+      if(p.failure||!p.rendered||p.rendered.missing!==0||!p.rendered.running||
+        !evidence||evidence.missingDelta!==0||evidence.errors.length||
+        evidence.nonfiniteAudioSamples!==0||evidence.nonzeroAudioSamples===0)
+        findings.push({phase:p.phase,failure:p.failure,rendered:p.rendered,evidence});
+      if(p.rendered&&p.phase==="pitch-rail"&&Math.abs(p.rendered.pitch-p.requested.pitch)>1e-6)
+        findings.push({phase:p.phase,expectedPitch:p.requested.pitch,rendered:p.rendered});
+      if(p.rendered&&["speed-rail","loop-on","loop-off"].includes(p.phase)&&
+        Math.abs(p.rendered.speed-p.requested.speed)>1e-6)
+        findings.push({phase:p.phase,expectedSpeed:p.requested.speed,rendered:p.rendered});
+      if(p.rendered&&["loop-on","loop-off"].includes(p.phase)&&p.rendered.loop!==p.requested.loop)
+        findings.push({phase:p.phase,expectedLoop:p.requested.loop,rendered:p.rendered});
+    }
+    console.log("NORMAL_USE_OUTCOME_GATE "+JSON.stringify({desktop,findings,pageErrors:errors}));
+    assert.deepEqual(errors,[],"unexpected page errors");
+    assert.deepEqual(findings,[],"ordinary playback outcomes must succeed");
     assert.ok(report.byPhase.start?.rx>0&&report.lastProgress.length>0,
       "real normal-player PV progress must be observed");
     assert.ok(report.ui.some(e=>e.id==="granular-pitch")&&
       report.ui.some(e=>e.id==="granular-speed"),"actual controls must receive events");
   }finally{
     try{await cleanupTestProcesses(browser,server?[server]:[],"normal-use audio audit server");}
+    finally{await rm(dir,{recursive:true,force:true});}
+  }
+});
+
+/* Default desktop player: distinguish requested pitch from the actual
+ * output frequency after changing speed and selecting EVERY normal DSP.
+ * A sustained known-frequency file makes pitch and dropout checks objective.
+ * No legacy query, internal model setters or substitute renderer.
+ */
+test("desktop ordinary model changes preserve audible pitch independently of speed",{
+  timeout:120000
+},async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"audio-lab-pitch-outcome-"));
+  const file=path.join(dir,"known-440hz-stereo.wav");
+  let server,browser;
+  try{
+    execFileSync("ffmpeg",["-nostdin","-v","error","-f","lavfi","-i",
+      "sine=frequency=440:sample_rate=48000:duration=45","-ac","2","-c:a","pcm_s16le",file],
+      {timeout:30000,stdio:"pipe"});
+    server=spawn("python3",["-m","http.server","18830","--bind","127.0.0.1"],
+      {cwd:path.resolve("_site"),stdio:"ignore"});
+    browser=await puppeteer.launch({
+      executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",
+      headless:true,args:["--no-sandbox","--disable-dev-shm-usage",
+        "--autoplay-policy=no-user-gesture-required","--mute-audio"]});
+    const page=await browser.newPage(),errors=[];
+    await page.setViewport({width:1280,height:800,deviceScaleFactor:1});
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.evaluateOnNewDocument(guard=>{
+      const audit={mutedOutputRoutes:0,audioOutputMuteGains:[]};
+      (0,eval)(`(${guard})`)(window,audit);
+      const paths=[],events=[],nodes=[];
+      window.__pitchOutcome={paths,events,nodes,audit};
+      const connect=AudioNode.prototype.connect;
+      AudioNode.prototype.connect=function(dest,...args){
+        const media=typeof MediaStreamAudioDestinationNode!=="undefined"&&
+          dest instanceof MediaStreamAudioDestinationNode;
+        if(dest===this.context.destination||media){
+          const analyser=this.context.createAnalyser();
+          analyser.fftSize=32768;analyser.smoothingTimeConstant=0;
+          connect.call(this,analyser,...args);connect.call(analyser,dest);
+          paths.push({analyser,kind:media?"media":"direct"});return dest;
+        }
+        return connect.call(this,dest,...args);
+      };
+      const Native=window.AudioWorkletNode;
+      window.AudioWorkletNode=class extends Native{
+        constructor(ctx,name,options){
+          super(ctx,name,options);
+          if(name!=="audio-lab-source-pcm")return;
+          const node=nodes.length+1,mode=options.processorOptions.processingMode;
+          nodes.push({node,mode});
+          this.port.addEventListener("message",e=>{
+            const {type,missingFrames,sourceFrame,speed,pitchSemitones,running,message}=e.data;
+            if(["progress","error","fatal-error","underrun"].includes(type))
+              events.push({node,mode,type,missingFrames,sourceFrame,speed,pitchSemitones,running,message});
+          });
+          this.port.start();
+          this.addEventListener("processorerror",()=>events.push({node,mode,type:"processorerror"}));
+        }
+      };
+    },installTestAudioSilenceGuard.toString());
+    await page.goto("http://127.0.0.1:18830/",{waitUntil:"domcontentloaded",timeout:20000});
+    await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:20000});
+    await (await page.$("#audio-file")).uploadFile(file);
+    await page.waitForFunction(()=>document.querySelector("#file-meta").textContent.includes("known-440hz-stereo.wav")&&
+      !document.querySelector("#play-main").disabled,{timeout:20000});
+    const routes={pv:"pv-phase-locked",spectral:"spectral-realtime",granular:"granular-experimental",
+      wsola:"wsola-source-time",dual:"dual-transient-source-time",am:"am-envelope-source-time",live:"rust-engine3-source-time"};
+    const ready=async(mode,speed,pitch)=>page.waitForFunction(({route,speed,pitch})=>{
+      const d=document.querySelector("#granular-optin-status").dataset;
+      return document.querySelector("#rt-telemetry").dataset.pcmTransport===route&&
+        d.renderRunning==="true"&&Math.abs(Number(d.renderSpeed)-speed)<1e-6&&
+        Math.abs(Number(d.renderPitch)-pitch)<1e-6;
+    },{timeout:15000},{route:routes[mode],speed,pitch});
+    const edit=async(id,value)=>{
+      await page.click(id,{clickCount:2});await page.keyboard.down("Control");
+      try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+      await page.keyboard.type(String(value));await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+      assert.equal(Number(await page.$eval(id,e=>e.value)),value,"actual numeric edit must preserve intended value");
+    };
+    const observations=[],findings=[];
+    await page.click("#play-main");await ready("pv",1,0);
+    for(const setting of [{speed:.5,pitch:0},{speed:1.5,pitch:3}]){
+      await edit("#granular-speed-value",setting.speed);
+      await edit("#granular-pitch-value",setting.pitch);
+      for(const mode of Object.keys(routes)){
+        const current=await page.$eval("#lab-model",e=>e.value);
+        const before=await page.evaluate(()=>({
+          nodes:window.__pitchOutcome.nodes.length,paths:window.__pitchOutcome.paths.length
+        }));
+        if(current!==mode){
+          await page.click("#settings-open");await page.select("#lab-model",mode);
+          await page.click("#settings-close");
+        }
+        try{
+          await ready(mode,setting.speed,setting.pitch);
+          // Give the analyser a full post-switch FFT window; then read actual
+          // output, not a requested value or a command acknowledgement.
+          await sleep(1000);
+          const result=await page.evaluate(async({mode,setting,before,switched})=>{
+            const a=window.__pitchOutcome,expected=440*2**(setting.pitch/12);
+            const current=a.nodes.at(-1);
+            const route=a.paths.at(-1);
+            if(!route||!current)return {mode,setting,error:"no actual output route"};
+            if(current.mode!==mode||(switched&&current.node<=before.nodes))
+              return {mode,setting,error:"old renderer still active",current,before};
+            const samples=[];
+            for(let n=0;n<3;n++){
+              const analyser=route.analyser;
+              const spec=new Float32Array(analyser.frequencyBinCount);
+              analyser.getFloatFrequencyData(spec);
+              const signal=new Float32Array(analyser.fftSize);
+              analyser.getFloatTimeDomainData(signal);
+              let peak=1;
+              for(let i=2;i<spec.length-1;i++)if(spec[i]>spec[peak])peak=i;
+              const l=spec[peak-1],m=spec[peak],r=spec[peak+1];
+              const shift=Number.isFinite(l+m+r)&&l-2*m+r!==0?
+                Math.max(-.5,Math.min(.5,.5*(l-r)/(l-2*m+r))):0;
+              const hz=(peak+shift)*analyser.context.sampleRate/analyser.fftSize;
+              let zeroRun=0,maxZeroRun=0,sum=0,maxStep=0;
+              for(let i=0;i<signal.length;i++){
+                const x=signal[i];sum+=x*x;
+                zeroRun=Math.abs(x)<1e-7?zeroRun+1:0;maxZeroRun=Math.max(maxZeroRun,zeroRun);
+                if(i)maxStep=Math.max(maxStep,Math.abs(x-signal[i-1]));
+              }
+              samples.push({hz,cents:1200*Math.log2(hz/expected),peakDb:m,
+                finite:signal.every(Number.isFinite),rms:Math.sqrt(sum/signal.length),
+                zeroMs:1000*maxZeroRun/analyser.context.sampleRate,maxStep});
+              await new Promise(resolve=>setTimeout(resolve,360));
+            }
+            const events=a.events.filter(e=>e.node===current.node);
+            return {mode,setting,expected,samples,node:current.node,
+              missing:Math.max(0,...events.filter(e=>e.type==="progress").map(e=>e.missingFrames??0)),
+              errors:events.filter(e=>e.type!=="progress"),outputRoute:route.kind};
+          },{mode,setting,before,switched:current!==mode});
+          observations.push(result);
+          // 10 cents is a proposed initial sustained-tone engineering bound,
+          // not a subjective musical-quality certification. The no-signal
+          // window bound only applies to this non-silent steady sine.
+          if(result.error||result.missing!==0||result.errors?.length||
+            result.samples?.some(s=>!s.finite||!Number.isFinite(s.cents)||
+              Math.abs(s.cents)>10||s.rms<.001||s.zeroMs>10))
+            findings.push(result);
+        }catch(error){findings.push({mode,setting,error:error.message});}
+      }
+    }
+    console.log("DESKTOP_MODEL_PITCH_OUTCOME "+JSON.stringify({observations,findings,errors}));
+    assert.deepEqual(errors,[]);
+    assert.equal(observations.length,14,"all seven modes at both settings must be observed");
+    assert.deepEqual(findings,[],"actual output must preserve commanded pitch and remain continuous");
+  }finally{
+    try{await cleanupTestProcesses(browser,server?[server]:[],"desktop model pitch server");}
     finally{await rm(dir,{recursive:true,force:true});}
   }
 });
