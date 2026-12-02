@@ -873,9 +873,9 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
           const node=nodes.length+1,mode=options.processorOptions.processingMode;
           nodes.push({node,mode});
           this.port.addEventListener("message",e=>{
-            const {type,missingFrames,sourceFrame,speed,pitchSemitones,running,message}=e.data;
-            if(["progress","error","fatal-error","underrun"].includes(type))
-              events.push({node,mode,type,missingFrames,sourceFrame,speed,pitchSemitones,running,message});
+            const {type,missingFrames,firstMissingFrame,frame,refillId,sourceFrame,speed,pitchSemitones,running,message}=e.data;
+            if(["progress","need-window","window-accepted","error","fatal-error","underrun"].includes(type))
+              events.push({node,mode,type,missingFrames,firstMissingFrame,frame,refillId,sourceFrame,speed,pitchSemitones,running,message,at:performance.now()});
           });
           this.port.start();
           this.addEventListener("processorerror",()=>events.push({node,mode,type:"processorerror"}));
@@ -955,7 +955,10 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
             const events=a.events.filter(e=>e.node===current.node);
             return {mode,setting,expected,samples,node:current.node,
               missing:Math.max(0,...events.filter(e=>e.type==="progress").map(e=>e.missingFrames??0)),
-              errors:events.filter(e=>e.type!=="progress"),outputRoute:route.kind};
+              errors:events.filter(e=>["error","fatal-error","underrun","processorerror"].includes(e.type)),
+              missEvents:events.filter(e=>e.type==="progress"&&e.firstMissingFrame!=null).slice(0,12),
+              refills:events.filter(e=>["need-window","window-accepted"].includes(e.type)).slice(0,24),
+              outputRoute:route.kind};
           },{mode,setting,before,switched:current!==mode});
           observations.push(result);
           // 10 cents is a proposed initial sustained-tone engineering bound,
