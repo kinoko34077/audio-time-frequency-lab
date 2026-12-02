@@ -403,13 +403,52 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.equal(await page.$eval("#granular-speed-value",el=>el.readOnly),true);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.readOnly),true);
         assert.equal(await page.$eval("#granular-pitch-value",el=>getComputedStyle(el).userSelect),"none");
-        const pitchValue="#granular-pitch-value";
-        if(profile.touch){await page.tap(pitchValue);await page.tap(pitchValue);}
-        else await page.click(pitchValue,{clickCount:2});
-        assert.equal(await page.$eval(pitchValue,el=>el.readOnly),false,"double activation must enter direct editing");
-        assert.equal(await page.$eval(pitchValue,el=>getComputedStyle(el).userSelect),"text");
-        await page.$eval(pitchValue,el=>el.blur());
-        assert.equal(await page.$eval(pitchValue,el=>el.readOnly),true);
+        for(const [kind,edited,original] of [["speed","0.625","-1.237"],["pitch","-3.25","7.1234"]]){
+          const selector="#granular-"+kind+"-value";
+          // Real two independent pointer sequences, not clickCount:2 or
+          // direct DOM mutation. Verify typed values and canonical slider.
+          if(profile.touch){await page.tap(selector);await page.tap(selector);}
+          else{await page.click(selector);await page.click(selector);}
+          assert.equal(await page.$eval(selector,el=>!el.readOnly&&document.activeElement===el),true,kind+" double activation");
+          assert.equal(await page.$eval(selector,el=>getComputedStyle(el).userSelect),"text");
+          await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+          await page.keyboard.type(edited);await page.keyboard.press("Enter");
+          assert.equal(await page.$eval(selector,el=>el.value),edited);
+          assert.equal(await page.$eval("#granular-"+kind,el=>Number(el.value)),Number(edited));
+          assert.equal(await page.$eval(selector,el=>el.readOnly),true);
+          if(profile.touch){await page.tap(selector);await page.tap(selector);}
+          else{await page.click(selector);await page.click(selector);}
+          await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+          await page.keyboard.type(original);await page.keyboard.press("Enter");
+          assert.equal(await page.$eval(selector,el=>el.value),original);
+        }
+        assert.equal(await page.$eval("#player-volume-panel",el=>el.hidden),true);
+        const headerBefore=await page.$eval(".header",el=>el.getBoundingClientRect().height);
+        if(profile.touch)await page.tap("#player-volume-toggle");
+        else await page.hover("#player-volume-toggle");
+        await page.waitForSelector("#player-volume-panel:not([hidden])");
+        assert.equal(await page.$eval(".header",el=>el.getBoundingClientRect().height),headerBefore);
+        assert.equal(await page.$eval("#player-volume",el=>{const r=el.getBoundingClientRect();
+          return r.width>60&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;}),true);
+        await page.click("#granular-pitch-label",{button:"right"});
+        assert.equal(await page.$eval("#player-volume-panel",el=>el.hidden),true);
+        await page.keyboard.press("Escape");
+        if(profile.touch){
+          for(const kind of ["speed","pitch"]){
+            const target="#granular-"+kind+"-label";
+            const point=await page.$eval(target,el=>{el.scrollIntoView({block:"center"});
+              const r=el.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};});
+            const touch=await page.createCDPSession();
+            try{
+              await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{...point,id:1}]});
+              await page.waitForSelector("#fw-unit-snap-menu:not([hidden])",{timeout:2500});
+              await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+              await new Promise(resolve=>setTimeout(resolve,80));
+              assert.ok(await page.$eval("#fw-unit-snap-menu",el=>!el.hidden&&el.textContent.includes(kind==="speed"?"速度を1倍に戻す":"音程を0半音に戻す")));
+            }finally{await touch.detach();}
+            await page.keyboard.press("Escape");
+          }
+        }
         await page.click("#granular-pitch-value",{button:"right"});
         await page.waitForSelector("#fw-unit-snap-menu:not([hidden])");
         assert.ok(await page.$eval("#fw-unit-snap-menu",el=>el.textContent.includes("音程を0半音に戻す")));
