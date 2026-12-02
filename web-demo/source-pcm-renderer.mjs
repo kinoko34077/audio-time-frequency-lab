@@ -870,9 +870,7 @@ export function createSourcePCMRenderer({
         const advance=(outputLookahead+context.centerAhead)*s.speed*
           sourceSampleRate/outputSampleRate;
         const reverse=advance<0;
-        const gap=(a,b)=>{
-          const lo=Math.max(0,Math.floor(Math.min(a,b))-context.before);
-          const hi=Math.min(sourceFrames-1,Math.ceil(Math.max(a,b))+context.after);
+        const gapRange=(lo,hi)=>{
           let at=reverse?hi:lo;
           while(at>=lo&&at<=hi){
             let edge=at;
@@ -883,9 +881,28 @@ export function createSourcePCMRenderer({
           }
           return null;
         };
+        const gap=(a,b)=>gapRange(
+          Math.max(0,Math.floor(Math.min(a,b))-context.before),
+          Math.min(sourceFrames-1,Math.ceil(Math.max(a,b))+context.after));
         const end=origin+advance;
         if(!s.loopEnabled)return gap(origin,Math.max(0,Math.min(sourceFrames-1,end)));
         const A=s.loopStartFrame,B=s.loopEndFrame;
+        // Engines that wrap their actual source taps (Rust) need the halo
+        // on the other endpoint, not source PCM outside the active loop.
+        // A swept interval maps to at most two contiguous integer ranges.
+        if(context.wrapSource){
+          const lo=Math.floor(Math.min(origin,end))-context.before;
+          const hi=Math.ceil(Math.max(origin,end))+context.after;
+          const length=B-A,count=hi-lo+1;
+          if(count>=length)return gapRange(A,B-1);
+          const start=A+((lo-A)%length+length)%length;
+          const last=start+count-1;
+          if(last<B)return gapRange(start,last);
+          const wrapped=A+last-B;
+          return reverse?
+            gapRange(A,wrapped)??gapRange(start,B-1):
+            gapRange(start,B-1)??gapRange(A,wrapped);
+        }
         if(Math.abs(advance)>=B-A)return gap(A,B-1);
         if(!reverse&&end>=B)return gap(origin,B-1)??gap(A,A+(end-B));
         if(reverse&&end<A)return gap(origin,A)??gap(B-1,B-(A-end));

@@ -188,6 +188,12 @@ export function createRustTimePitch({
         firstMissingFrame:missingFirst};
     }
     return {
+      // Both the analysis and the quarter-window-ahead phase probe consume
+      // source PCM, not pitch-scaled output frames. The common cache must
+      // protect this halo before an audible hop reaches a window edge.
+      // Source reads (unlike PV's halo) wrap inside [A,B).
+      sourceContext:Object.freeze({centerAhead:0,before:Math.ceil(windowFrames*1.25)+1,
+        after:Math.ceil(windowFrames*1.25)+1,wrapSource:true}),
       get state(){return {pitchSemitones:pitch,pitchRatio,pitchRevision,
         outputFrames,algorithm:"rust-engine-3-partial-residual"};},
       beginTransition,reset,setPitch,
