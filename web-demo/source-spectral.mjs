@@ -38,8 +38,24 @@ export function createSpectralTimePitch({
   // are reused sequentially; independent right-channel carriers must not
   // inherit the left-channel frequency or peak map.
   const channelPhases=Array.from({length:channelCount},()=>new Float64Array(half+1));
-  const binPhase=new Float64Array(half+1);
-  const mags=new Float64Array(half+1);
+  const analysisPhase=Array.from({length:channelCount},()=>new Float64Array(half+1));
+  const analysisMagnitude=Array.from({length:channelCount},()=>new Float64Array(half+1));
+  const analysisFrequency=Array.from({length:channelCount},()=>new Float64Array(half+1));
+  const outputPhase=Array.from({length:channelCount},()=>new Float64Array(half+1));
+  const linked=new Int8Array(half+1);
+  // Local disagreement of adjacent bin-frequency estimates indicates a
+  // mixture, not a reliably isolated partial. Do not link two independently
+  // resolved carriers even when they occupy the same FFT bin.
+  function frequencyUncertainty(ch,k){
+    const m=analysisMagnitude[ch],f=analysisFrequency[ch];
+    let sum=0,weight=0;
+    for(let j=Math.max(1,k-1);j<=Math.min(half-1,k+1);j++){
+      if(j===k)continue;
+      const w=Math.min(m[j],m[k]);
+      sum+=w*Math.abs(f[j]-f[k]);weight+=w;
+    }
+    return weight>1e-12?sum/weight:Infinity;
+  }
   // Distinct real-time peak-locked PV backend. Coherent neighboring bins
   // preserve source-relative phases; the base spectral model stays unmodified.
   const lockedPhases=new Float64Array(half+1);
@@ -99,7 +115,8 @@ export function createSpectralTimePitch({
       fft(re,im);
     }
     for(let ch=0;ch<channelCount;ch++){
-      const input=analysis[ch],phases=channelPhases[ch];
+      const input=analysis[ch];
+      const binPhase=analysisPhase[ch],mags=analysisMagnitude[ch],freqs=analysisFrequency[ch];
       // A source-relative fixed probe gives frequency even when the user holds
       // 0×. It also avoids dividing by a near-zero (or reversed) source hop.
       for(let i=0;i<N;i++){
@@ -119,10 +136,38 @@ export function createSpectralTimePitch({
         const delta=wrapPhase(phiProbe-phase-nominal*probeShift);
         const angular=nominal+delta/probeShift;
         const freq=k===0?0:Math.max(0,Math.min(Math.PI,angular));
-        if(!initialized)phases[k]=phase;
-        else phases[k]+=freq*H*ratio*srcRatio;
+        freqs[k]=freq;
         binPhase[k]=phase;
       }
+    }
+    for(let ch=0;ch<channelCount;ch++){
+      const phases=channelPhases[ch],binPhase=analysisPhase[ch],freqs=analysisFrequency[ch];
+      for(let k=0;k<=half;k++){
+        if(!initialized)phases[k]=binPhase[k];
+        else phases[k]+=freqs[k]*H*ratio*srcRatio;
+      }
+    }
+    // For overlapping, frequency-compatible carriers retain the measured
+    // interchannel phase difference instead of integrating two biased
+    // frequencies indefinitely. Reference the locally more consistent
+    // estimate; never use channel zero as a universal carrier clock.
+    linked.fill(-1);
+    if(channelCount===2){
+      const m0=analysisMagnitude[0],m1=analysisMagnitude[1],f0=analysisFrequency[0],f1=analysisFrequency[1];
+      const binWidth=TAU/N;
+      for(let k=1;k<half;k++){
+        const hi=Math.max(m0[k],m1[k]),lo=Math.min(m0[k],m1[k]);
+        const diff=Math.abs(f0[k]-f1[k]);
+        if(lo<hi*.12||hi<1e-8||diff>binWidth*.38)continue;
+        const c0=frequencyUncertainty(0,k),c1=frequencyUncertainty(1,k);
+        if(diff>Math.max(binWidth*.004,2*(c0+c1)))continue;
+        const ref=c0===c1?(m0[k]>=m1[k]?0:1):(c0<c1?0:1),other=1-ref;
+        linked[k]=ref;
+        channelPhases[other][k]=channelPhases[ref][k]+wrapPhase(analysisPhase[other][k]-analysisPhase[ref][k]);
+      }
+    }
+    for(let ch=0;ch<channelCount;ch++){
+      const phases=channelPhases[ch],binPhase=analysisPhase[ch],mags=analysisMagnitude[ch];
       if(phaseLock){
         // Laroche-Dolson-style identity phase locking: track the real phase of
         // each dominant analysis peak, then preserve nearby bin/peak phase
@@ -147,12 +192,22 @@ export function createSpectralTimePitch({
             phases[peak]+wrapPhase(binPhase[k]-binPhase[peak]):phases[k];
         }
       }
-      const dest=synth[ch];
+      outputPhase[ch].set(phaseLock?lockedPhases:phases);
+    }
+    // Vertical peak locking can otherwise reintroduce a different L/R
+    // phase reference. Keep the same measured stereo offset in the output.
+    if(channelCount===2)for(let k=1;k<half;k++){
+      const ref=linked[k];if(ref<0)continue;
+      const other=1-ref;
+      outputPhase[other][k]=outputPhase[ref][k]+wrapPhase(analysisPhase[other][k]-analysisPhase[ref][k]);
+    }
+    for(let ch=0;ch<channelCount;ch++){
+      const input=analysis[ch],dest=synth[ch];
       dest.re.fill(0);dest.im.fill(0);
       for(let k=0;k<=half;k++){
         const mag=Math.hypot(input.re[k],input.im[k]);
         if(mag<1e-12)continue;
-        const phase=phaseLock?lockedPhases[k]:phases[k];
+        const phase=outputPhase[ch][k];
         // Pitch independent of source traversal speed: interpolate between
         // destination FFT bins instead of repeating small waveform grains.
         // FFT bins here were measured at sourceSampleRate, whereas
@@ -195,6 +250,7 @@ export function createSpectralTimePitch({
     }
   }
   return {
+    sourceContext:Object.freeze({centerAhead:half,before:half,after:half+H/2+1}),
     get state(){return {pitchSemitones:pitch,pitchRatio:ratio,
       pitchRevision:revision,outputFrames,algorithm:phaseLock?
         "phase-vocoder-peak-locked":"stft-phase-coherent"};},

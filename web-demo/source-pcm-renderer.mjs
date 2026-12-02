@@ -859,7 +859,38 @@ export function createSourcePCMRenderer({
       return missing;
     },
     /** Used by host to prefetch ahead; does not report an audio success. */
-    needsSourceWindow(outputLookahead=8192){
+    needsSourceWindow(outputLookahead=8192,context=null){
+      if(context){
+        // A spectral frame is centered ahead in output time and reads the
+        // original PCM on both sides of that center, even across A/B.
+        // Find the first uncovered frame of the swept context, not just a
+        // cached future cursor. At most four windows are traversed.
+        const s=timeline.state,origin=timeline.sourceFrameAt(0);
+        if(origin===null)return null;
+        const advance=(outputLookahead+context.centerAhead)*s.speed*
+          sourceSampleRate/outputSampleRate;
+        const reverse=advance<0;
+        const gap=(a,b)=>{
+          const lo=Math.max(0,Math.floor(Math.min(a,b))-context.before);
+          const hi=Math.min(sourceFrames-1,Math.ceil(Math.max(a,b))+context.after);
+          let at=reverse?hi:lo;
+          while(at>=lo&&at<=hi){
+            let edge=at;
+            for(const w of windows)if(w.start<=at&&at<w.end)
+              edge=reverse?Math.min(edge,w.start-1):Math.max(edge,w.end);
+            if(edge===at)return at;
+            at=edge;
+          }
+          return null;
+        };
+        const end=origin+advance;
+        if(!s.loopEnabled)return gap(origin,Math.max(0,Math.min(sourceFrames-1,end)));
+        const A=s.loopStartFrame,B=s.loopEndFrame;
+        if(Math.abs(advance)>=B-A)return gap(A,B-1);
+        if(!reverse&&end>=B)return gap(origin,B-1)??gap(A,A+(end-B));
+        if(reverse&&end<A)return gap(origin,A)??gap(B-1,B-(A-end));
+        return gap(origin,end);
+      }
       const pos=timeline.sourceFrameAt(outputLookahead);
       if(pos===null)return null;
       const at=Math.floor(pos);

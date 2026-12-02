@@ -613,3 +613,59 @@ test("PV and STFT preserve independent stereo carriers and coherent phase at sig
   }
   console.log("STEREO_PV_CHANNEL_PROBE "+JSON.stringify(evidence));
 });
+
+ 
+// A coherent carrier can share an FFT neighborhood with a unilateral tone.
+// Equal/antiphase isolated sine tests do not reveal cumulative stereo drift.
+test("mixed stereo partials do not accumulate relative phase during a pitched freeze",()=>{
+  const n=131072,start=65536,first=32768,count=32768,ratio=2**.25;
+  const wrap=x=>Math.atan2(Math.sin(x),Math.cos(x));
+  const project=(a,hz,offset,length)=>{
+    let re=0,im=0;
+    for(let i=offset;i<offset+length;i++){
+      const w=.5-.5*Math.cos(2*Math.PI*(i-offset)/length);
+      const theta=2*Math.PI*hz*i/SR;
+      re+=w*a[i]*Math.cos(theta);im-=w*a[i]*Math.sin(theta);
+    }
+    return {amplitude:4*Math.hypot(re,im)/length,phase:Math.atan2(im,re)};
+  };
+  const evidence=[];
+  for(const phaseLock of [true,false])for(const [hz,speed,mixed,sidePhase] of [
+    [475,0,true,0],[510,0,true,0],[475,0,true,Math.PI/2],
+    [475,.5,true,0],[475,-.5,true,0],[445,0,false,0],[449,0,false,0],[660,0,false,0]
+  ]){
+    const l=Float32Array.from({length:n},(_,i)=>.2*Math.sin(2*Math.PI*440*i/SR));
+    const r=Float32Array.from({length:n},(_,i)=>(mixed?l[i]:0)+(mixed?.12:.2)*Math.sin(2*Math.PI*hz*i/SR+sidePhase));
+    const renderer=createSourcePCMRenderer({sourceFrames:n,sourceSampleRate:SR,outputSampleRate:SR,channelCount:2,startFrame:start,speed});
+    renderer.installWindow(first,[l.slice(first,first+65536),r.slice(first,first+65536)]);
+    const model=createSpectralTimePitch({sourceSampleRate:SR,outputSampleRate:SR,channelCount:2,phaseLock,pitchSemitones:3});
+    const out=[new Float32Array(count),new Float32Array(count)];
+    for(let at=0;at<count;at+=128){
+      const block=[new Float32Array(128),new Float32Array(128)];
+      assert.equal(renderer.renderSpectral(block,model),0);
+      block.forEach((samples,ch)=>out[ch].set(samples,at));
+    }
+    const phases=[];
+    for(let at=4096;at+4096<=count;at+=4096){
+      const a=project(out[0],440*ratio,at,4096),b=project(out[1],440*ratio,at,4096);
+      phases.push(wrap(b.phase-a.phase));
+    }
+    const drift=Math.max(...phases.map(p=>Math.abs(wrap(p-phases[0]))));
+    const left=project(out[0],440*ratio,4096,count-4096).amplitude;
+    const right=project(out[1],hz*ratio,4096,count-4096).amplitude;
+    const record={phaseLock,hz,speed,mixed,sidePhase,drift,left,right};
+    evidence.push(record);
+    assert.ok(left>.14&&left<.20,JSON.stringify(record));
+    if(mixed){
+      assert.ok(drift<.15,JSON.stringify(record));
+      // The 510Hz unilateral partial is independently resolved.
+      if(hz===510)assert.ok(right>.05,JSON.stringify(record));
+    }else{
+      // Distinct near-bin carriers must not be forcibly linked.
+      assert.ok(right>.14&&right<.20,JSON.stringify(record));
+      assert.ok(drift>1,JSON.stringify(record));
+    }
+    assert.ok(Math.abs(renderer.timeline.state.sourceFrame-(start+count*speed))<1);
+  }
+  console.log("STEREO_MIXED_PHASE_DRIFT "+JSON.stringify(evidence));
+});

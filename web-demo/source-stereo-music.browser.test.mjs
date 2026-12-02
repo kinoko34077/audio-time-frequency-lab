@@ -137,6 +137,90 @@ test("full real CC0 stereo orchestral song: three musical sections, L/R output, 
         sideMid:round(x.sideMid),correlation:round(x.correlation)
       }))
     }));
+    // Actual stereo PCM phase observation during a fixed analysis-center
+    // freeze. Unlike an isolated tone, musical bins may mix several partials;
+    // do not treat their approximate source-IPD as an exact synthesis oracle.
+    const phaseObservations=[];
+    for(const pitch of [0,3]){
+      const samples=await page.evaluate(async pitch=>{
+        const s=window.__music;
+        const {fftInPlace,spectralHannWindow}=await import("./spectral-transform.mjs");
+        const N=2048,taper=spectralHannWindow(N),ratio=2**(pitch/12);
+        const spectrum=(l,r,offset)=>[l,r].map(ch=>{
+          const re=Float64Array.from({length:N},(_,i)=>ch[offset+i]*taper[i]);
+          const im=new Float64Array(N);fftInPlace(re,im);
+          return {re,im};
+        });
+        const mag=(a,k)=>Math.hypot(a.re[k],a.im[k]);
+        const ipd=(spec,k)=>Math.atan2(spec[1].im[k],spec[1].re[k])-
+          Math.atan2(spec[0].im[k],spec[0].re[k]);
+        const wrap=x=>Math.atan2(Math.sin(x),Math.cos(x));
+        s.bridge?.dispose();s.events=[];
+        s.bridge=await s.createSourcePCMBridge({ctx:s.ctx,sourceChannels:s.sourceChannels,
+          sourceSampleRate:48000,processingMode:"pv",startFrame:s.anchors[0].at,
+          loopStartFrame:0,loopEndFrame:s.sourceChannels[0].length,
+          speed:0,pitchSemitones:pitch,loopEnabled:false,onEvent:e=>s.events.push(e)});
+        const b=s.bridge;b.connect(s.probe);await b.play();
+        const results=[];
+        try{
+          for(const [region,anchor] of s.anchors.entries()){
+            await b.seek(anchor.at);
+            await new Promise(resolve=>setTimeout(resolve,180));
+            const startMissing=b.latest?.missingFrames??0;
+            const input=spectrum(...s.sourceChannels,anchor.at-N/2);
+            const sourceMetrics=s.metrics(...s.sourceChannels,anchor.at-N/2,N);
+            const shared=k=>Math.min(mag(input[0],k),mag(input[1],k));
+            const peaks=[];
+            for(let k=2;k<N/2-2;k++){
+              if(k*ratio>=N/2-2||shared(k)<shared(k-1)||shared(k)<shared(k+1))continue;
+              peaks.push({bin:k,target:Math.round(k*ratio),weight:shared(k),inputPhase:wrap(ipd(input,k))});
+            }
+            peaks.sort((a,b)=>b.weight-a.weight);
+            const strongest=peaks[0]?.weight??0;
+            const selected=peaks.filter(p=>p.weight>strongest*.08).slice(0,12);
+            const captures=[];
+            for(let n=0;n<6;n++){
+              await s.measure("arm",N);
+              await new Promise(resolve=>setTimeout(resolve,85));
+              const stats=await s.measure("snapshot");
+              const l=stats.channels[0]?.captured||[],r=stats.channels[1]?.captured||[];
+              if(l.length!==N||r.length!==N||stats.inputChannels!==2||
+                !l.every(Number.isFinite)||!r.every(Number.isFinite))
+                throw Error("PV stereo phase probe must capture both finite channels");
+              const out=spectrum(l,r,0);
+              captures.push({metrics:s.metrics(l,r,0,N),
+                peaks:selected.map(p=>({phase:wrap(ipd(out,p.target)),
+                  weight:Math.min(mag(out[0],p.target),mag(out[1],p.target))}))});
+            }
+            const measured=selected.map((p,i)=>{
+              const frames=captures.map(c=>c.peaks[i]);
+              const maxWeight=Math.max(...frames.map(x=>x.weight));
+              const audible=frames.filter(x=>x.weight>maxWeight*.15&&x.weight>1e-5);
+              if(audible.length<3)return null;
+              const mean=fn=>audible.reduce((sum,x)=>sum+fn(x.phase),0)/audible.length;
+              return {sourceHz:p.bin*48000/N,outputHz:p.target*48000/N,
+                sourceIPD:p.inputPhase,outputIPD:Math.atan2(mean(Math.sin),mean(Math.cos)),
+                circularConcentration:Math.hypot(mean(Math.cos),mean(Math.sin)),
+                meanAbsoluteSourcePhaseError:mean(x=>Math.abs(wrap(x-p.inputPhase))),
+                frames:audible.length};
+            }).filter(Boolean);
+            results.push({region,pitch,anchor:anchor.at,source:sourceMetrics,
+              output:captures.map(c=>c.metrics),peaks:measured,
+              missingDelta:(b.latest?.missingFrames??0)-startMissing});
+          }
+        }finally{b.dispose();s.bridge=null;}
+        return results;
+      },pitch);
+      for(const sample of samples){
+        assert.equal(sample.missingDelta,0,sample);
+        assert.ok(sample.peaks.length>0,"real song must provide measured shared spectral peaks");
+        assert.ok(sample.output.every(m=>m.rmsL>.0001&&m.rmsR>.0001&&
+          m.sideMid>.0001&&Object.values(m).every(Number.isFinite)),sample);
+        assert.ok(sample.peaks.every(p=>Object.values(p).every(Number.isFinite)),sample);
+        phaseObservations.push(sample);
+      }
+    }
+    console.log("PV_REAL_STEREO_PHASE_OBSERVATION "+JSON.stringify(phaseObservations));
     const observations=[];
     const variants=[
       {mode:"raw",speed:1,pitch:0},
