@@ -3321,9 +3321,20 @@ async function labSettingsChanged(changedControl=null){
          previousLong!==nextLong)||
        (isPCMModel(nextMode,nextIndividual)&&!player.rawPCM)||
        (!isPCMModel(nextMode,nextIndividual)&&player.rawPCM)){
+      const wasPaused=Boolean(player.paused);
       await stop();
       if(ticket!==modelSelectionEpoch)return;
       state.seek=currentTime;
+      if(wasPaused){
+        // Model selection is not a Play action. Retire the paused old
+        // backend but keep the exact stopped cursor; the explicit next Play
+        // initializes the selected backend from this position.
+        setPlayerProcessingStatus("ready",{transport:"paused",model:nextMode,
+          individual:lab.individual,speed:nextSpeed,pitch:nextSemi});
+        indicator("一時停止中 · 再生位置と設定を保持");
+        refreshStatusSeek();
+        return;
+      }
       void play(isPCMModel(nextMode,nextIndividual)?"player":"wet",currentTime);
     }else if(nextMode==="live"&&previous==="live"&&!previousIndividual&&
              !lab.individual&&player.rawPCM&&player.pcmBridge){
