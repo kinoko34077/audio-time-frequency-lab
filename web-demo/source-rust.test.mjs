@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {createRustTimePitch} from "./source-rust.mjs";
 import {createSpectralTimePitch} from "./source-spectral.mjs";
-import {createSourcePCMRenderer} from "./source-pcm-renderer.mjs";
+import {createSourcePCMRenderer,chooseSourceWindowStart} from "./source-pcm-renderer.mjs";
 import {fullBandPartialOptions} from "./lab-contract.mjs";
 
 async function loadWasm(){
@@ -348,4 +348,58 @@ test("Rust analysis windows read across short A/B loops as one periodic source",
     maximumDifference=Math.max(maximumDifference,Math.abs(looped[i]-tiled[i]));
   assert.equal(maximumDifference,0,
     "analysis and probe windows must wrap at A/B instead of reading outside the loop");
+});
+
+test("Rust analysis/probe prefetch covers cache edges before audible output",async()=>{
+  const wasmBytes=await loadWasm(),rate=48000,frames=196608,boundary=65536;
+  const pcm=Float32Array.from({length:frames},(_,i)=>.2*Math.sin(2*Math.PI*440*i/rate));
+  const speed=.125;
+  function run(aware){
+    const rust=createRustTimePitch({wasmBytes,rustSettings:rustSettings(rate),
+      sourceSampleRate:rate,outputSampleRate:rate,channelCount:1,pitchSemitones:0});
+    const context=rust.sourceContext;
+    // Start far enough before the actual analysis edge for the delayed
+    // decode to arrive, but where a cursor-only request cannot see it.
+    const p=createSourcePCMRenderer({sourceFrames:frames,sourceSampleRate:rate,
+      outputSampleRate:rate,channelCount:1,startFrame:boundary-context.after-256,speed});
+    p.installWindow(0,[pcm.slice(0,boundary)]);
+    let pending=null,firstRequest=null;
+    const out=[new Float32Array(128)];
+    try{
+      for(let i=0;i<80;i++){
+        if(pending&&pending.due===i){
+          const start=chooseSourceWindowStart(pending.frame,frames,boundary,speed);
+          p.installWindow(start,[pcm.slice(start,start+boundary)]);
+          pending=null;
+        }
+        if(i%8===0&&!pending){
+          const frame=p.needsSourceWindow(4096,aware?context:null);
+          if(frame!==null){firstRequest??=i;pending={frame,due:i+7};}
+        }
+        p.renderRust(out,rust);
+      }
+      return {missing:p.statistics.missingFrames,firstRequest};
+    }finally{rust.dispose();}
+  }
+  const old=run(false),fixed=run(true);
+  console.log("RUST_ANALYSIS_PREFETCH "+JSON.stringify({old,fixed}));
+  assert.ok(old.missing>0,JSON.stringify(old));
+  assert.equal(fixed.missing,0,JSON.stringify(fixed));
+  assert.ok(fixed.firstRequest!==null&&(old.firstRequest===null||fixed.firstRequest<old.firstRequest));
+});
+
+test("Rust wrapped analysis halo requests missing loop endpoint, not outside PCM",async()=>{
+  const rate=48000,wasmBytes=await loadWasm(),frames=196608,A=20000,B=100000;
+  const rust=createRustTimePitch({wasmBytes,rustSettings:rustSettings(rate),
+    sourceSampleRate:rate,outputSampleRate:rate,channelCount:1});
+  try{
+    const p=createSourcePCMRenderer({sourceFrames:frames,sourceSampleRate:rate,
+      outputSampleRate:rate,channelCount:1,speed:0,startFrame:B-16,
+      loopStartFrame:A,loopEndFrame:B,loopEnabled:true});
+    p.installWindow(B-8192,[new Float32Array(8192)]);
+    assert.equal(p.needsSourceWindow(0),null);
+    assert.equal(p.needsSourceWindow(0,rust.sourceContext),A);
+    p.installWindow(A,[new Float32Array(8192)]);
+    assert.equal(p.needsSourceWindow(0,rust.sourceContext),null);
+  }finally{rust.dispose();}
 });

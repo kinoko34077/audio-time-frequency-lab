@@ -135,7 +135,7 @@ export function createSourcePCMRenderer({
   }
   // Synthesizers own their audio, never the source clock, source-window cache,
   // neutral identity transition, missing-frame telemetry, or EOF semantics.
-  function renderSynthesized(output,engine,invalidMessage,sourceFrameAt=null){
+  function renderSynthesized(output,engine,invalidMessage,sourceFrameAt=null,replacement=null){
     if(!engine||typeof engine.render!=="function")
       throw RangeError(invalidMessage);
     const state=timeline.state;
@@ -143,11 +143,28 @@ export function createSourcePCMRenderer({
       for(const channel of output)channel.fill(0);
       firstMissingFrame=null;
       renderedFrames+=output[0].length;
-      return 0;
+      return replacement?{missing:0,switched:true}:0;
     }
-    const result=sourceFrameAt?
+    let result=sourceFrameAt?
       engine.render(output,state,readFrame,sourceFrames,sourceFrameAt):
       engine.render(output,state,readFrame,sourceFrames);
+    let switched=false,candidateMissing=null;
+    if(replacement){
+      const candidate=output.map(ch=>new Float32Array(ch.length));
+      const next=replacement.render(candidate,state,readFrame,sourceFrames,timeline.sourceFrameAt);
+      if(next.missingFrames===0){
+        // Both engines render at the same read-only cursor; advance once.
+        for(let ch=0;ch<output.length;ch++)
+          for(let i=0;i<output[ch].length;i++){
+            const mix=result.missingFrames?1:(i+1)/output[ch].length;
+            output[ch][i]=output[ch][i]*(1-mix)+candidate[ch][i]*mix;
+          }
+        engine=replacement;result=next;switched=true;
+      }else{
+        candidateMissing=next.firstMissingFrame;
+        replacement.reset();
+      }
+    }
     firstMissingFrame=result.firstMissingFrame;
     const identityMisses=blendNeutralPCM(output,state,
       engine.state.pitchSemitones);
@@ -157,9 +174,13 @@ export function createSourcePCMRenderer({
     renderedFrames+=output[0].length;
     timeline.advance(output[0].length);
     rememberLastAudible(output);
-    return misses;
+    return replacement?{missing:misses,switched,candidateMissing}:misses;
   }
   const api={
+    renderModelTransition(output,oldEngine,newEngine){
+      return renderSynthesized(output,oldEngine,"invalid model transition",
+        timeline.sourceFrameAt,newEngine);
+    },
     timeline,beginOutputTransition,
     get firstMissingFrame(){return firstMissingFrame;},
     get workerState(){return {...workerState};},
@@ -870,9 +891,7 @@ export function createSourcePCMRenderer({
         const advance=(outputLookahead+context.centerAhead)*s.speed*
           sourceSampleRate/outputSampleRate;
         const reverse=advance<0;
-        const gap=(a,b)=>{
-          const lo=Math.max(0,Math.floor(Math.min(a,b))-context.before);
-          const hi=Math.min(sourceFrames-1,Math.ceil(Math.max(a,b))+context.after);
+        const gapRange=(lo,hi)=>{
           let at=reverse?hi:lo;
           while(at>=lo&&at<=hi){
             let edge=at;
@@ -883,9 +902,28 @@ export function createSourcePCMRenderer({
           }
           return null;
         };
+        const gap=(a,b)=>gapRange(
+          Math.max(0,Math.floor(Math.min(a,b))-context.before),
+          Math.min(sourceFrames-1,Math.ceil(Math.max(a,b))+context.after));
         const end=origin+advance;
         if(!s.loopEnabled)return gap(origin,Math.max(0,Math.min(sourceFrames-1,end)));
         const A=s.loopStartFrame,B=s.loopEndFrame;
+        // Engines that wrap their actual source taps (Rust) need the halo
+        // on the other endpoint, not source PCM outside the active loop.
+        // A swept interval maps to at most two contiguous integer ranges.
+        if(context.wrapSource){
+          const lo=Math.floor(Math.min(origin,end))-context.before;
+          const hi=Math.ceil(Math.max(origin,end))+context.after;
+          const length=B-A,count=hi-lo+1;
+          if(count>=length)return gapRange(A,B-1);
+          const start=A+((lo-A)%length+length)%length;
+          const last=start+count-1;
+          if(last<B)return gapRange(start,last);
+          const wrapped=A+last-B;
+          return reverse?
+            gapRange(A,wrapped)??gapRange(start,B-1):
+            gapRange(start,B-1)??gapRange(A,wrapped);
+        }
         if(Math.abs(advance)>=B-A)return gap(A,B-1);
         if(!reverse&&end>=B)return gap(origin,B-1)??gap(A,A+(end-B));
         if(reverse&&end<A)return gap(origin,A)??gap(B-1,B-(A-end));

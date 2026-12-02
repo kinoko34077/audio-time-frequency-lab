@@ -6,17 +6,17 @@
 const finite=value=>typeof value==="number"&&Number.isFinite(value);
 
 export function createRustTimePitch({
-  wasmBytes,rustSettings,sourceSampleRate,outputSampleRate,
+  wasmBytes,wasmModule,rustSettings,sourceSampleRate,outputSampleRate,
   channelCount=1,pitchSemitones=0
 }={}){
-  if(!(wasmBytes instanceof ArrayBuffer)||!rustSettings||
+  if((!(wasmBytes instanceof ArrayBuffer)&&!(wasmModule instanceof WebAssembly.Module))||!rustSettings||
      rustSettings.engine!==3||!finite(sourceSampleRate)||sourceSampleRate<=0||
      !finite(outputSampleRate)||outputSampleRate<=0||
      !Number.isInteger(channelCount)||channelCount<1||channelCount>2||
      !finite(pitchSemitones)||pitchSemitones<-12||pitchSemitones>12)
     throw RangeError("invalid Rust source-time configuration");
   const ratio=2**(pitchSemitones/12);
-  const instance=new WebAssembly.Instance(new WebAssembly.Module(wasmBytes),{});
+  const instance=new WebAssembly.Instance(wasmModule??new WebAssembly.Module(wasmBytes),{});
   const e=instance.exports;
   if(!e.memory||!(e.memory instanceof WebAssembly.Memory))
     throw Error("Rust source-time WASM memory is missing");
@@ -188,6 +188,12 @@ export function createRustTimePitch({
         firstMissingFrame:missingFirst};
     }
     return {
+      // Both the analysis and the quarter-window-ahead phase probe consume
+      // source PCM, not pitch-scaled output frames. The common cache must
+      // protect this halo before an audible hop reaches a window edge.
+      // Source reads (unlike PV's halo) wrap inside [A,B).
+      sourceContext:Object.freeze({centerAhead:0,before:Math.ceil(windowFrames*1.25)+1,
+        after:Math.ceil(windowFrames*1.25)+1,wrapSource:true}),
       get state(){return {pitchSemitones:pitch,pitchRatio,pitchRevision,
         outputFrames,algorithm:"rust-engine-3-partial-residual"};},
       beginTransition,reset,setPitch,

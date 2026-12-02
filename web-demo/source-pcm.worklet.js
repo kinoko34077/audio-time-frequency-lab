@@ -26,23 +26,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
     this.processingMode=mode;
     this.workerGeneration=0;
     this.workerPitchSemitones=props.pitchSemitones??0;
-    const synthConfig={
-      sourceSampleRate:props.sourceSampleRate,outputSampleRate:sampleRate,
-      channelCount:props.channelCount,pitchSemitones:props.pitchSemitones??0
-    };
-    this.synth=mode==="live"?null:
-      mode==="dual"?createDualTimePitch({
-        ...synthConfig,shortFrames:props.dualShortFrames??512,
-        longFrames:props.dualLongFrames??2048
-      }):
-      mode==="am"?createAmTimePitch(synthConfig):
-      mode==="pv"?createSpectralTimePitch({...synthConfig,phaseLock:true}):
-      mode==="spectral"?createSpectralTimePitch(synthConfig):
-      mode==="wsola"?createWsolaTimePitch({
-        ...synthConfig,grainFrames:props.wsolaWindowFrames??1024,
-        hopFrames:(props.wsolaWindowFrames??1024)/4
-      }):
-      mode==="granular"?createGranularTimePitch(synthConfig):null;
+    this.synth=this.makeSynth(mode,props);
+    this.modelSwitch=null;
     // Retain the old Granular diagnostic view for existing protocol tests
     // and third-party scripts; STFT remains a distinct selected renderer.
     this.granular=mode==="granular"?this.synth:null;
@@ -60,6 +45,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           this.running=false;
           this.disposed=true;
           this.synth?.dispose?.();
+          this.modelSwitch?.synth.dispose?.();this.modelSwitch=null;
           this.pendingRequest=null;
           this.renderPending=null;
           this.port.close();
@@ -187,6 +173,21 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           }
           return;
         }
+        if(m.type==="model-cancel"){
+          if(this.modelSwitch?.requestId===m.requestId)this.cancelModelSwitch();
+          return;
+        }
+        if(m.type==="model-select"){
+          if(!this.synth||!["pv","spectral","granular","wsola","dual","am","live"].includes(m.mode))
+            throw RangeError("model selection requires a continuous PCM synth");
+          this.cancelModelSwitch();
+          const next=this.makeSynth(m.mode,{...m,pitchSemitones:this.synth.state.pitchSemitones});
+          if(!next)throw Error("new synth unavailable");
+          this.modelSwitch={synth:next,mode:m.mode,requestId:m.requestId};
+          if(!this.running||this.renderer.timeline.state.ended)
+            this.commitModelSwitch(this.renderer.timeline.state);
+          return;
+        }
         if(m.type==="refill-cancelled"){
           // A late cancellation must never release a newer pending request.
           if(m.refillId===this.pendingRequest)this.pendingRequest=null;
@@ -290,7 +291,10 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
         const previousSpeed=t.state.speed;
         switch(m.op){
           case "play":this.running=true;break;
-          case "pause":this.running=false;break;
+          case "pause":
+            this.running=false;
+            if(this.modelSwitch)this.commitModelSwitch(t.state);
+            break;
           case "seek":
             if(this.processingMode==="worker")
               throw Error("legacy Worker seeks must reset the Worker generation");
@@ -312,6 +316,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             if(!this.synth)
               throw RangeError("independent pitch requires spectral or granular mode");
             this.synth.setPitch(m.semitones);
+            this.modelSwitch?.synth.setPitch(m.semitones);
             break;
           case "bounds":
             if(this.processingMode==="worker")
@@ -347,6 +352,43 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           message:error?.message||String(error)});
       }
     };
+  }
+  makeSynth(mode,props){
+    const synthConfig={
+      sourceSampleRate:this.sourceSampleRate,outputSampleRate:sampleRate,
+      channelCount:this.channelCount,pitchSemitones:props.pitchSemitones??0
+    };
+    return mode==="live"?(props.wasmModule?createRustTimePitch({...synthConfig,wasmModule:props.wasmModule,rustSettings:props.rustSettings}):null):
+      mode==="dual"?createDualTimePitch({
+        ...synthConfig,shortFrames:props.dualShortFrames??512,
+        longFrames:props.dualLongFrames??2048
+      }):
+      mode==="am"?createAmTimePitch(synthConfig):
+      mode==="pv"?createSpectralTimePitch({...synthConfig,phaseLock:true}):
+      mode==="spectral"?createSpectralTimePitch(synthConfig):
+      mode==="wsola"?createWsolaTimePitch({
+        ...synthConfig,grainFrames:props.wsolaWindowFrames??1024,
+        hopFrames:(props.wsolaWindowFrames??1024)/4
+      }):
+      mode==="granular"?createGranularTimePitch(synthConfig):null;
+  }
+  cancelModelSwitch(){
+    const prior=this.modelSwitch;
+    if(!prior)return;
+    this.modelSwitch=null;prior.synth.dispose?.();
+    this.port.postMessage({type:"command-accepted",op:"model",requestId:prior.requestId,
+      stale:true,processingMode:this.processingMode,refillInvalidated:false});
+  }
+  commitModelSwitch(state){
+    const change=this.modelSwitch;
+    this.modelSwitch=null;
+    this.synth?.dispose?.();this.synth=change.synth;
+    this.processingMode=change.mode;
+    this.granular=change.mode==="granular"?this.synth:null;
+    this.queueRenderReceipt(change.requestId,state);
+    this.port.postMessage({type:"command-accepted",op:"model",requestId:change.requestId,
+      processingMode:this.processingMode,sourceFrame:state.sourceFrame,
+      revision:state.revision,refillInvalidated:false});
   }
   queueRenderReceipt(requestId,state){
     // A command accepted by the message handler may never reach an output
@@ -402,7 +444,14 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       this.emitRenderReceipt(sourceFrame,0);
       return true;
     }
-    const missing=this.processingMode==="worker"?
+    let missing;
+    if(this.modelSwitch){
+      const change=this.modelSwitch,state=this.renderer.timeline.state;
+      const result=this.renderer.renderModelTransition(out,this.synth,change.synth);
+      missing=result.missing;
+      if(result.switched)this.commitModelSwitch(state);
+      else if(!missing)this.request(result.candidateMissing);
+    }else missing=this.processingMode==="worker"?
       this.renderer.renderBuffered(out):
       this.processingMode==="spectral"||this.processingMode==="pv"?
       this.renderer.renderSpectral(out,this.synth):

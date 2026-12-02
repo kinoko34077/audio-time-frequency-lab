@@ -132,9 +132,14 @@ export async function createSourcePCMBridge({
     if(closed)return Promise.reject(Error("PCM bridge disposed"));
     const id=++requestId;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>failProcessor(
-        Error("AudioWorklet command response timed out: "+(data.op||data.type))
-      ),commandTimeoutMs);
+      const timer=setTimeout(()=>{
+        const error=Error("AudioWorklet command response timed out: "+(data.op||data.type));
+        if(data.type==="model-select"){
+          pending.delete(id);
+          try{node.port.postMessage({type:"model-cancel",requestId:id});}catch{}
+          reject(error);
+        }else failProcessor(error);
+      },commandTimeoutMs);
       // Only a successful Worklet command clears its pending source refill.
       // Keep the old request live during asynchronous PCM preparation and
       // on rejection. ACKs and need-window messages share one ordered port.
@@ -244,6 +249,8 @@ export async function createSourcePCMBridge({
              data.type==="rendered-chunk-accepted"||
              data.type==="worker-state-accepted"||
              data.type==="worker-state-staged"||data.type==="error"){
+      if(data.type==="command-accepted"&&data.op==="model"&&!data.stale)
+        processingMode=data.processingMode;
       const ticket=pending.get(data.requestId);
       if(ticket){
         pending.delete(data.requestId);
@@ -419,6 +426,12 @@ export async function createSourcePCMBridge({
         scratchCached=null;
         return send();
       }
+    },
+    async switchModel(mode,config={}){
+      if(["raw","worker"].includes(processingMode)||
+         !["pv","spectral","granular","wsola","dual","am","live"].includes(mode))
+        throw RangeError("model selection requires a continuous PCM synth");
+      return submit({type:"model-select",mode,...config});
     },
     setPitch(next){
       if(processingMode==="raw")

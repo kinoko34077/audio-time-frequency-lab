@@ -729,7 +729,7 @@ test("ordinary desktop playback: model changes keep continuous non-silent PCM an
           this.port.addEventListener("message",e=>{
             const {type,sourceFrame,speed,pitchSemitones,running,missingFrames,outputTime}=e.data;
             if(type==="progress"||type==="render-applied")
-              a.events.push({node,mode,type,sourceFrame,speed,pitchSemitones,running,missingFrames,outputTime});
+              a.events.push({node,mode:e.data.processingMode??mode,type,sourceFrame,speed,pitchSemitones,running,missingFrames,outputTime});
           });this.port.start();
         }
       };
@@ -763,7 +763,9 @@ test("ordinary desktop playback: model changes keep continuous non-silent PCM an
       await page.evaluate(()=>window.__switchOutcome.request("arm"));
       const before=await page.evaluate(()=>{
         const a=window.__switchOutcome;
-        return {index:a.events.length,node:a.nodes.at(-1),time:a.probe.context.currentTime};
+        return {index:a.events.length,node:a.nodes.at(-1),count:a.nodes.length,time:a.probe.context.currentTime,
+          previous:a.events.filter(e=>e.running).at(-1),
+          missing:Math.max(0,...a.events.map(e=>e.missingFrames??0))};
       });
       await page.select("#lab-model",mode);
       await page.click("#settings-close");
@@ -771,14 +773,15 @@ test("ordinary desktop playback: model changes keep continuous non-silent PCM an
       const result=await page.evaluate(async({mode,before})=>{
         const a=window.__switchOutcome;
         const stats=await a.request("disarm"),sampleRate=a.probe.context.sampleRate;
-        const previous=a.events.slice(0,before.index).filter(e=>e.node===before.node.node&&e.running).at(-1);
-        const after=a.events.slice(before.index).filter(e=>e.node!==before.node.node&&e.running);
+        const previous=before.previous;
+        const after=a.events.slice(before.index).filter(e=>e.mode===mode&&e.running);
         const first=after[0],last=after.at(-1);
         return {mode,elapsed:a.probe.context.currentTime-before.time,
           channels:stats.channels.map(c=>({frames:c.frames,zeroMs:1000*c.maxZeroRun/sampleRate,
             rms:c.rms,maxStep:c.maxStep,maxAbs:c.maxAbs})),
           previousFrame:previous?.sourceFrame,firstFrame:first?.sourceFrame,lastFrame:last?.sourceFrame,
-          newNode:a.nodes.at(-1),missing:Math.max(0,...after.map(e=>e.missingFrames||0)),
+          newNode:a.nodes.at(-1),sameNode:a.nodes.length===before.count,
+          missing:Math.max(0,...after.map(e=>e.missingFrames||0)),
           muted:a.audit.audioOutputMuteGains.every(x=>x===0)};
       },{mode,before});
       results.push(result);
@@ -794,7 +797,7 @@ test("ordinary desktop playback: model changes keep continuous non-silent PCM an
     }
     // 10 ms is a provisional engineering gate for this sustained tone,
     // not a claim that shorter discontinuities are inaudible.
-    const findings=results.filter(r=>r.missing!==0||
+    const findings=results.filter(r=>!r.sameNode||r.missing!==0||
       r.channels.some(c=>!Number.isFinite(c.rms)||c.zeroMs>10)||
       r.firstFrame<r.previousFrame-128);
     assert.deepEqual(findings,[],"ordinary model selection must not interrupt ongoing audio or roll back the source position");

@@ -1914,6 +1914,13 @@ async function recoverPlaybackAfterFailure({player,mode,frame,reason,restart}){
   message("処理を復旧できませんでした。音源と再生位置は保持されています: "+reason,"error");
   return false;
 }
+function showPCMRoute(mode){
+  $("#rt-telemetry").dataset.pcmTransport=({
+    live:"rust-engine3-source-time",spectral:"spectral-realtime",pv:"pv-phase-locked",
+    wsola:"wsola-source-time",dual:"dual-transient-source-time",am:"am-envelope-source-time",
+    granular:"granular-experimental",raw:"raw-experimental"
+  })[mode];
+}
 async function play(mode="wet",offset=null){
   if(!hasAudioSource())return;
   if(mode==="wet"&&isPCMModel(lab.mode))return play("player",offset);
@@ -2044,6 +2051,15 @@ async function play(mode="wet",offset=null){
           }
           if(granularActive&&state.player?.pcmBridge===bridge){
             const status=$("#granular-optin-status");
+            if(data.type==="render-applied"&&data.processingMode&&mode==="player"){
+              const p=state.player;
+              if(p.appliedLabMode!==data.processingMode){
+                p.appliedLabMode=data.processingMode;
+                showPCMRoute(data.processingMode);
+                if(data.running)indicator(({live:"Rust",spectral:"STFT",pv:"PV",wsola:"WSOLA",
+                  dual:"Dual",am:"AM",granular:"Granular"}[data.processingMode]||"再生")+" · 再生中");
+              }
+            }
             if(data.type==="command-accepted"){
               setPlayerProcessingStatus("pending");
               setPlayerProcessingDetail("PCM命令 #"+data.requestId+
@@ -2172,14 +2188,7 @@ async function play(mode="wet",offset=null){
         mode==="player"?"一時停止":"再生");
       controls.main.disabled=false;
       const telemetry=$("#rt-telemetry");
-      telemetry.dataset.pcmTransport=granularActive?
-        (activeSynthMode==="live"?"rust-engine3-source-time":
-          activeSynthMode==="spectral"?"spectral-realtime":
-          activeSynthMode==="pv"?"pv-phase-locked":
-          activeSynthMode==="wsola"?"wsola-source-time":
-          activeSynthMode==="dual"?"dual-transient-source-time":
-          activeSynthMode==="am"?"am-envelope-source-time":"granular-experimental"):
-        "raw-experimental";
+      showPCMRoute(granularActive?activeSynthMode:"raw");
       telemetry.dataset.pcmNodeStarts=String(
         Number(telemetry.dataset.pcmNodeStarts||0)+1
       );
@@ -3322,6 +3331,23 @@ async function labSettingsChanged(changedControl=null){
        (isPCMModel(nextMode,nextIndividual)&&!player.rawPCM)||
        (!isPCMModel(nextMode,nextIndividual)&&player.rawPCM)){
       const wasPaused=Boolean(player.paused);
+      if(!wasPaused&&!player.initializing&&player.mode==="player"&&player.rawPCM&&
+         isPCMModel(nextMode,nextIndividual)&&isPCMModel(player.pcmBridge.processingMode)){
+        try{
+          const config={wsolaWindowFrames:nextShort,dualShortFrames:nextShort,dualLongFrames:nextLong};
+          if(nextMode==="live"){
+            config.rustSettings=settings();
+            config.wasmModule=await WebAssembly.compile(await ensureSharedCore());
+          }
+          if(ticket!==modelSelectionEpoch||state.player!==player)return;
+          await player.pcmBridge.switchModel(nextMode,config);
+        }catch(error){
+          if(ticket!==modelSelectionEpoch||state.player!==player)return;
+          setPlayerProcessingStatus("failed",{transport:"playing",model:nextMode});
+          message("モデル切替に失敗しました。現在の再生を維持しています: "+error.message,"error");
+        }
+        return;
+      }
       await stop();
       if(ticket!==modelSelectionEpoch)return;
       state.seek=currentTime;

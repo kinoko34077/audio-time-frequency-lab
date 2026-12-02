@@ -978,8 +978,9 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     await set("lab-long",nextLong);
     await page.waitForFunction(before=>{
       const telemetry=document.querySelector("#rt-telemetry");
-      return Number(telemetry?.dataset.pcmNodeStarts)>before&&
+      return Number(telemetry?.dataset.pcmNodeStarts)===before&&
         telemetry?.dataset.pcmTransport==="rust-engine3-source-time"&&
+        document.querySelector("#granular-optin-status").dataset.processingState==="applied"&&
         document.querySelector("#granular-optin-status")?.dataset.renderRunning==="true";
     },{timeout:20000},nodeStartsBeforeLongChange);
     const afterLongChange=await page.evaluate(()=>({
@@ -989,8 +990,8 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
       pitch:document.querySelector("#granular-optin-status").dataset.renderPitch,
       long:document.querySelector("#lab-long").value
     }));
-    assert.equal(afterLongChange.starts,nodeStartsBeforeLongChange+1,
-      "changing the Rust long window recreates one shared renderer");
+    assert.equal(afterLongChange.starts,nodeStartsBeforeLongChange,
+      "changing the Rust long window retains the shared audio node");
     assert.equal(afterLongChange.route,"rust-engine3-source-time");
     assert.equal(afterLongChange.speed,"1.237");
     assert.equal(afterLongChange.pitch,"0.125");
@@ -1046,8 +1047,8 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     assert.equal(rustAtZero.running,"true",JSON.stringify(rustAtZero));
     assert.equal(rustAtZero.speed,"0",JSON.stringify(rustAtZero));
     assert.equal(rustAtZero.stopDisabled,false);
-    assert.equal(Number(rustAtZero.nodeStarts),Number(pcmRoutesBeforeRustZero)+1,
-      "selecting Rust creates one instance of the shared PCM Worklet");
+    assert.equal(Number(rustAtZero.nodeStarts),Number(pcmRoutesBeforeRustZero),
+      "selecting Rust retains the shared PCM Worklet");
     const rustRouteNodeCount=await page.evaluate(()=>window.__engineCreations.filter(e=>
       e.kind==="worklet"&&e.name==="audio-lab-source-pcm").length);
     const frozenAt=await page.$eval("#granular-optin-status",el=>el.dataset.renderFrame);

@@ -363,3 +363,27 @@ test("direction and zero boundaries still invalidate old source refills",()=>{
     assert.equal(p.pendingRequest,invalidated?null:previous);
   }
 });
+
+test("in-place model switch retains clock and PCM and rejects an invalid choice",()=>{
+  const {p,messages}=processor({sourceFrames:32768,sourceSampleRate:48000,
+    channelCount:1,startFrame:4096,speed:.5,processingMode:"pv",pitchSemitones:3});
+  const pcm=Float32Array.from({length:32768},(_,i)=>.25*Math.sin(2*Math.PI*440*i/48000));
+  p.port.onmessage({data:{type:"window",start:0,channels:[pcm],requestId:1}});
+  p.port.onmessage({data:{type:"command",op:"play",requestId:2}});
+  for(let i=0;i<24;i++)p.process([],[[new Float32Array(128)]]);
+  const frame=p.renderer.timeline.state.sourceFrame,stats=p.renderer.statistics;
+  p.port.onmessage({data:{type:"model-select",mode:"spectral",requestId:3}});
+  assert.equal(p.processingMode,"pv");
+  const out=[new Float32Array(128)];p.process([],[out]);
+  assert.equal(p.processingMode,"spectral");
+  assert.equal(p.renderer.timeline.state.sourceFrame,frame+64);
+  assert.equal(p.renderer.statistics.renderedFrames,stats.renderedFrames+128);
+  assert.equal(p.renderer.statistics.windowCount,stats.windowCount);
+  assert.equal(p.renderer.statistics.missingFrames,stats.missingFrames);
+  assert.equal(p.synth.state.pitchSemitones,3);
+  assert.ok(out[0].some(x=>Math.abs(x)>.01));
+  assert.ok(messages.some(x=>x.type==="render-applied"&&x.requestId===3&&x.processingMode==="spectral"&&x.sourceFrame===frame));
+  p.port.onmessage({data:{type:"model-select",mode:"invalid",requestId:4}});
+  assert.ok(messages.some(x=>x.type==="error"&&x.requestId===4));
+  assert.equal(p.processingMode,"spectral");assert.equal(p.running,true);
+});
