@@ -242,9 +242,20 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
     assert.equal(await page.$eval("#player-mute",el=>el.getAttribute("aria-pressed")),"true");
     const persisted=await page.evaluate(()=>JSON.parse(localStorage.getItem("audio-lab-output-level")));
     assert.deepEqual(persisted,{volume:40,muted:true});
+    // The open floating panel physically covers part of the tabs. Dismiss
+    // it through its actual keyboard interaction before clicking a tab;
+    // otherwise a click on the model tab can hit the panel/range instead.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(()=>document.querySelector("#player-volume-panel").hidden);
     await page.click("#main-tab-model");
+    assert.equal(await page.$eval("body",el=>el.dataset.mainTab),"model");
     assert.equal(await page.$eval("#player-mute",el=>el.getAttribute("aria-pressed")),"true");
-    await page.click("#main-tab-player");await page.hover("#player-volume-toggle");await page.click("#player-mute");await sleep(150);
+    assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
+    await page.click("#main-tab-player");
+    assert.equal(await page.$eval("body",el=>el.dataset.mainTab),"player");
+    await page.hover("#player-volume-toggle");
+    await page.waitForSelector("#player-volume-panel:not([hidden])");
+    await page.click("#player-mute");await sleep(150);
     const restored=await measureLevel();
     assert.ok(restored>1e-4,"restore must resume actual sound, not just change a label");
     assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
