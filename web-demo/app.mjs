@@ -128,7 +128,11 @@ function refreshOutputLevel(){
   $("#player-volume-value").textContent=volume+"%";
   const button=$("#player-mute");
   button.setAttribute("aria-pressed",String(muted));
-  button.textContent=muted?"消音中":"消音";
+  button.textContent=muted?"消音解除":"消音";
+  const toggle=$("#player-volume-toggle");
+  toggle.dataset.muted=String(muted);
+  toggle.setAttribute("aria-label","マスター音量 "+volume+"%"+(muted?"（消音中）":""));
+  toggle.title=toggle.getAttribute("aria-label");
 }
 function editOutputLevel(next){
   outputPreference=validateOutputLevel(next);
@@ -142,7 +146,40 @@ $("#player-volume").addEventListener("input",event=>{
 $("#player-mute").addEventListener("click",()=>{
   editOutputLevel({...outputPreference,muted:!outputPreference.muted});
 });
-refreshOutputLevel();
+// Same hover-reveal interaction as μchordbot, with explicit tap/keyboard
+// access and a single expanded panel; the range remains the volume owner.
+const volumeShell=$("#player-volume-control"),volumeToggle=$("#player-volume-toggle");
+let volumePinned=false,volumeHover=false;
+function syncVolumePanel(){
+  const open=volumePinned||volumeHover;
+  $("#player-volume-panel").hidden=!open;
+  volumeToggle.setAttribute("aria-expanded",String(open));
+}
+volumeShell.addEventListener("pointerenter",event=>{
+  if(event.pointerType==="mouse"){volumeHover=true;syncVolumePanel();}
+});
+volumeShell.addEventListener("pointerleave",event=>{
+  if(event.pointerType==="mouse"){volumeHover=false;syncVolumePanel();}
+});
+volumeToggle.addEventListener("click",()=>{
+  volumePinned=!volumePinned;syncVolumePanel();
+});
+document.addEventListener("pointerdown",event=>{
+  if(!volumeShell.contains(event.target)){volumePinned=false;volumeHover=false;syncVolumePanel();}
+},true);
+volumeShell.addEventListener("keydown",event=>{
+  if(event.key==="Escape"){
+    event.preventDefault();volumePinned=false;volumeHover=false;syncVolumePanel();volumeToggle.focus();
+  }
+});
+volumeShell.addEventListener("focusout",event=>{
+  if(!volumeShell.contains(event.relatedTarget)){volumePinned=false;syncVolumePanel();}
+});
+$("#player-volume").addEventListener("pointerdown",()=>{
+  // Keep the panel mounted during the entire native range drag.
+  volumePinned=true;syncVolumePanel();
+});
+syncVolumePanel();refreshOutputLevel();
 const lab={mode:initialModel,speed:1,semitones:0,fftSize:2048,shortFftSize:512,longFftSize:2048,referenceWindows:8,periodCycles:8,individual:false,processed:null,worker:null,job:0};
 function setPlayerProcessingStatus(phase,{transport,model=lab.mode,
   individual=lab.individual,speed=granular.speed,pitch=granular.pitch}={}){
@@ -450,61 +487,83 @@ if(PLAYER_GRANULAR_AVAILABLE){
       }
     });
   }
-  // Only the visible rail changes; the signed canonical speed is not edited.
-  attachParameterContextMenu({doc:document,targets:[$("#granular-speed-label"),$("#granular-speed-value")],
-    suppressClickAfterHold:true,getItems:()=>[
-      ...SPEED_RAIL_PRESETS.map(range=>({
-        label:"±"+range+"倍",role:"menuitemradio",checked:granular.railMax===range,
-        onSelect:()=>{
-          granular.railMax=validateSpeedRailRange(range);refreshGranular("speed");
-        }
-      })),
-      {label:"速度を1倍に戻す",onSelect:()=>editGranular("speed","1")},
-      ...(wheelActions.speed?[{label:"桁ロール",onSelect:wheelActions.speed}]:[])
-    ]});
-  attachParameterContextMenu({doc:document,targets:[$("#granular-pitch-label"),$("#granular-pitch-value")],
-    suppressClickAfterHold:true,getItems:()=>[
-      {label:"音程を0半音に戻す",onSelect:()=>editGranular("pitch","0")},
-      ...(wheelActions.pitch?[{label:"桁ロール",onSelect:wheelActions.pitch}]:[])
-    ]});
+  // One shared gesture owner. Only the parameter-specific menu items differ.
+  const tuneMenuTargets=["speed","pitch"].flatMap(k=>[
+    $("#granular-"+k+"-label"),$("#granular-"+k+"-value")]);
+  attachParameterContextMenu({doc:document,targets:tuneMenuTargets,
+    suppressClickAfterHold:true,getItems:node=>{
+      const k=node.id.includes("-speed-")?"speed":"pitch";
+      return [
+        ...(k==="speed"?SPEED_RAIL_PRESETS.map(range=>({
+          label:"±"+range+"倍",role:"menuitemradio",checked:granular.railMax===range,
+          onSelect:()=>{
+            granular.railMax=validateSpeedRailRange(range);refreshGranular("speed");
+          }
+        })):[]),
+        {label:k==="speed"?"速度を1倍に戻す":"音程を0半音に戻す",
+          onSelect:()=>editGranular(k,k==="speed"?"1":"0")},
+        ...(wheelActions[k]?[{label:"桁ロール",onSelect:wheelActions[k]}]:[])
+      ];
+    }});
   refreshGranular();
 }
 // One activation policy for normal player/model inline numeric values.
 function bindDirectActivation(node,activate,isEditing=()=>false){
-  let tap=0,down=0;
+  let first=null,pressed=null;
+  const clear=()=>{first=null;pressed=null;};
   node.addEventListener("pointerdown",event=>{
-    down=performance.now();
-    if(event.button===0&&!isEditing())event.preventDefault();
+    if(event.button!==0||isEditing()){clear();return;}
+    pressed={id:event.pointerId,x:event.clientX,y:event.clientY,at:performance.now()};
   });
-  node.addEventListener("dblclick",event=>{if(event.button===0&&!isEditing()){event.preventDefault();activate();}});
-  node.addEventListener("click",event=>{
-    if(isEditing())return;
-    if(event.pointerType==="touch"||event.sourceCapabilities?.firesTouchEvents){
-      const now=performance.now();
-      if(now-down>350){tap=0;return;}
-      if(tap&&now-tap<350){tap=0;activate();}else tap=now;
+  node.addEventListener("pointercancel",clear);
+  node.addEventListener("pointerup",event=>{
+    const p=pressed;pressed=null;
+    if(!p||p.id!==event.pointerId||isEditing()){first=null;return;}
+    const now=performance.now();
+    if(now-p.at>350||Math.hypot(event.clientX-p.x,event.clientY-p.y)>10){
+      first=null;return;
     }
+    if(first&&now-first.at<=450&&Math.hypot(event.clientX-first.x,event.clientY-first.y)<=18){
+      first=null;activate();
+    }else first={x:event.clientX,y:event.clientY,at:now};
   });
+  node.addEventListener("dblclick",event=>{
+    if(event.button===0&&!isEditing()){clear();event.preventDefault();activate();}
+  });
+  node.addEventListener("contextmenu",clear);
   node.addEventListener("keydown",event=>{
     if(!isEditing()&&(event.key==="Enter"||event.key==="F2")){
-      event.preventDefault();activate();
+      clear();event.preventDefault();activate();
     }
   });
 }
 for(const input of document.querySelectorAll(".inline-number input[type=number]")){
   input.readOnly=true;
+  let original="";
   bindDirectActivation(input,()=>{
     if(input.disabled)return;
-    input.readOnly=false;input.focus();input.select();
+    original=input.value;
+    if(document.activeElement===input)input.blur();
+    input.readOnly=false;input.focus();
+    // The input must be writable before focus (including an already focused
+    // readonly mobile field). select() is optional on numeric controls.
+    try{input.select();}catch{}
   },()=>!input.readOnly);
-  input.addEventListener("blur",()=>{input.readOnly=true;});
-  // In explicit edit mode native text selection and its menu belong to the
-  // editor, not the shared parameter menu. The normal value stays selectable
-  // only after activation. Capture before the existing menu target handlers.
+  input.addEventListener("blur",()=>{
+    if(input.readOnly)return;
+    if(!input.validity.valid||!input.value.trim()){
+      input.value=original;input.setCustomValidity("");
+    }
+    input.readOnly=true;
+    if(input.id.startsWith("granular-"))refreshGranular(input.id.includes("-speed-")?"speed":"pitch");
+  });
   for(const eventType of ["pointerdown","contextmenu"])
     input.addEventListener(eventType,event=>{if(!input.readOnly)event.stopImmediatePropagation();},true);
   input.addEventListener("keydown",event=>{
-    if(!event.defaultPrevented&&!input.readOnly&&event.key==="Enter"){event.preventDefault();input.blur();}
+    if(input.readOnly||event.defaultPrevented)return;
+    if(event.key==="Escape"){
+      event.preventDefault();input.value=original;input.setCustomValidity("");input.blur();
+    }else if(event.key==="Enter"){event.preventDefault();input.blur();}
   });
 }
 // Playback / model tab navigation owns presentation only. Existing song,

@@ -23,10 +23,15 @@
       </label>
       <strong id="audio-picker-label" aria-live="polite">音源を選ぶ</strong>
     </div>
-    <div class="player-output-level" aria-label="マスター音量">
-      <button type="button" id="player-mute" aria-label="消音" aria-pressed="false">消音</button>
-      <input type="range" id="player-volume" min="0" max="100" step="1" value="100" aria-label="マスター音量">
-      <output id="player-volume-value" for="player-volume">100%</output>
+    <div id="player-volume-control" class="player-output-level">
+      <button type="button" id="player-volume-toggle" aria-label="マスター音量" aria-expanded="false" aria-controls="player-volume-panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="volume-waves" d="M16 9.5c1.2 1.2 1.2 3.8 0 5M18.5 7c2.4 2.6 2.4 7.4 0 10"/><path class="volume-off" d="m16 9 5 6m0-6-5 6"/></svg>
+      </button>
+      <div id="player-volume-panel" class="player-volume-panel" hidden>
+        <input type="range" id="player-volume" min="0" max="100" step="1" value="100" aria-label="マスター音量">
+        <output id="player-volume-value" for="player-volume">100%</output>
+        <button type="button" id="player-mute" aria-label="消音" aria-pressed="false">消音</button>
+      </div>
     </div>
     <button id="settings-open" type="button" class="gear" aria-label="処理設定を開く" title="処理設定" aria-haspopup="dialog" aria-controls="settings-dialog">
       <span aria-hidden="true">⚙</span>
