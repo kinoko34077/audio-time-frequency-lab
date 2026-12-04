@@ -962,7 +962,8 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
               samples.push({hz,cents:1200*Math.log2(hz/expected),peakDb:m,
                 finite:signal.every(Number.isFinite),rms:Math.sqrt(sum/signal.length),
                 zeroMs:1000*maxZeroRun/analyser.context.sampleRate,maxStep});
-              if(n<2)intervals.push(await waitForAudioAdvance(.36));
+              // Preserve the final missing/error observation interval too.
+              intervals.push(await waitForAudioAdvance(.36));
             }
             const events=a.events.filter(e=>e.node===current.node);
             return {mode,setting,expected,samples,node:current.node,
