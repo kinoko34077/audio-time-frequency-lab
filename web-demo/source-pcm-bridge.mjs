@@ -28,7 +28,7 @@ export async function createSourcePCMBridge({
   speed=1,startFrame=0,loopStartFrame=0,
   loopEndFrame=sourceFrames,loopEnabled=false,
   onEvent=()=>{},commandTimeoutMs=5000,
-  processingMode="raw",pitchSemitones=0,wsolaWindowFrames=1024,
+  processingMode="raw",pitchSemitones=0,rateLinked=false,wsolaWindowFrames=1024,
   dualShortFrames=512,dualLongFrames=2048,wasmBytes=null,rustSettings=null
 }={}){
   const channelCount=source?.channelCount??sourceChannels?.length;
@@ -49,6 +49,8 @@ export async function createSourcePCMBridge({
   if(!Number.isFinite(commandTimeoutMs)||commandTimeoutMs<1||commandTimeoutMs>60000)
     throw RangeError("invalid PCM command timeout");
   let currentSpeed=validatePlaybackSpeed(speed);
+  if(typeof rateLinked!=="boolean"||rateLinked&&["raw","worker"].includes(processingMode))
+    throw RangeError("rate link requires a continuous source PCM model");
   if(!["raw","granular","spectral","pv","wsola","dual","am","live","worker"].includes(processingMode))
     throw RangeError("invalid PCM processing mode");
   if(processingMode==="worker"&&!(currentSpeed>=.5&&currentSpeed<=2))
@@ -84,7 +86,7 @@ export async function createSourcePCMBridge({
       sourceFrames:frames,sourceSampleRate,
       channelCount:outputChannels,speed,
       startFrame,loopStartFrame:A,loopEndFrame:B,loopEnabled:loop,
-      processingMode,pitchSemitones,wsolaWindowFrames,
+      processingMode,pitchSemitones,rateLinked,wsolaWindowFrames,
       dualShortFrames,dualLongFrames
     }
   });
@@ -139,7 +141,7 @@ export async function createSourcePCMBridge({
       // Keep the old request live during asynchronous PCM preparation and
       // on rejection. ACKs and need-window messages share one ordered port.
       const invalidatesRefill=["seek-window","scrub","loop-config"].includes(data.type)||
-        data.type==="command"&&["seek","speed","bounds","loop","pitch"].includes(data.op);
+        data.type==="command"&&["seek","speed","bounds","loop","pitch","rate-link"].includes(data.op);
       pending.set(id,{resolve,reject,timer,invalidatesRefill});
       try{node.port.postMessage({...data,requestId:id},transfers);}
       catch(error){
@@ -419,6 +421,11 @@ export async function createSourcePCMBridge({
         scratchCached=null;
         return send();
       }
+    },
+    setRateLinked(enabled){
+      if(typeof enabled!=="boolean"||["raw","worker"].includes(processingMode))
+        return Promise.reject(RangeError("rate link requires a continuous source PCM model"));
+      return command("rate-link",{enabled});
     },
     setPitch(next){
       if(processingMode==="raw")

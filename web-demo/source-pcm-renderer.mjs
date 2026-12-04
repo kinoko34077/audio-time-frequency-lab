@@ -2,7 +2,7 @@
  * Owns only source sample reads/interpolation and underrun measurement.
  * Transport decisions live in source-timeline.mjs.
  */
-import {createSourceTimeline,loopSourcePosition,nextSourceSampleIndex} from "./source-timeline.mjs";
+import {createSourceTimeline,loopSourcePosition,nextSourceSampleIndex,naturalPitchSemitones} from "./source-timeline.mjs";
 
 export const SOURCE_WINDOW_FRAMES=65536;
 export const SOURCE_WINDOW_SLOTS=4;
@@ -23,7 +23,7 @@ export function createSourcePCMRenderer({
   sourceFrames,sourceSampleRate,outputSampleRate,
   channelCount=1,speed=1,startFrame=0,
   loopStartFrame=0,loopEndFrame=sourceFrames,loopEnabled=false,
-  maxWindowFrames=SOURCE_WINDOW_FRAMES,maxWindows=SOURCE_WINDOW_SLOTS
+  maxWindowFrames=SOURCE_WINDOW_FRAMES,maxWindows=SOURCE_WINDOW_SLOTS,rateLinked=false
 }={}){
   if(!Number.isInteger(channelCount)||channelCount<1||channelCount>2)
     throw RangeError("mono or stereo channel count required");
@@ -35,6 +35,7 @@ export function createSourcePCMRenderer({
     sourceFrames,sourceSampleRate,outputSampleRate,speed,startFrame,
     loopStartFrame,loopEndFrame,loopEnabled
   });
+  if(typeof rateLinked!=="boolean")throw TypeError("rateLinked must be boolean");
   const windows=[];
   const renderedChunks=[];
   let missingFrames=0,renderedFrames=0,firstMissingFrame=null;
@@ -58,11 +59,13 @@ export function createSourcePCMRenderer({
     const w=find(index);
     return w?w.channels[channel][index-w.start]:NaN;
   };
-  // Neutral sound belongs to the shared source reader, not to an individual
-  // DSP. Keep each selected synth running underneath so a subsequent pitch
-  // change has warm overlap/phase state instead of a new, silent startup.
-  // Crossfade only at real parameter transitions; do not double the signal.
-  let neutralBlend=null,identityOnlyRaw=false;
+  // Natural signed-rate playback is source PCM, not a synthesized signal.
+  // Retain the existing short-loop synthesis context in independent mode.
+  // Explicit rate link selects raw PCM even for short loops.
+  let neutralBlend=null,identityOnlyRaw=false,synthSkipped=false;
+  const directWanted=(state,pitch)=>rateLinked||
+    (state.speed!==0&&naturalPitchSemitones(state.speed)===pitch&&
+     (!state.loopEnabled||state.loopEndFrame-state.loopStartFrame>=4096));
   const lastAudible=new Float32Array(channelCount);
   const transitionOrigin=new Float32Array(channelCount);
   let transitionLeft=0;
@@ -89,11 +92,7 @@ export function createSourcePCMRenderer({
       workerTransitionLeft=TRANSITION_FRAMES;
     }
   }
-  function blendNeutralPCM(output,state,pitch){
-    // Tiny A/B intervals deliberately retain a synthesis context: directly
-    // repeating only 1..N samples would create DC/fixed-period comb artifacts.
-    const neutral=state.speed===1&&pitch===0&&
-      (!state.loopEnabled||state.loopEndFrame-state.loopStartFrame>=4096);
+  function blendNeutralPCM(output,state,neutral){
     if(neutralBlend===null)neutralBlend=neutral?1:0;
     identityOnlyRaw=true;
     let missing=0;
@@ -112,15 +111,17 @@ export function createSourcePCMRenderer({
         nextSourceSampleIndex(at,state,sourceFrames);
       let miss=false;
       for(let ch=0;ch<channelCount;ch++){
-        const x=readFrame(ch,at),y=fraction===0?x:readFrame(ch,next);
+        // Linked zero is stopped tape, not independent audible freeze.
+        const stopped=rateLinked&&state.speed===0;
+        const x=stopped?0:readFrame(ch,at),y=stopped||fraction===0?x:readFrame(ch,next);
         if(!Number.isFinite(x)||!Number.isFinite(y)){
           if(firstMissingFrame===null)
             firstMissingFrame=Number.isFinite(x)?next:at;
-          output[ch][i]*=1-mix;
+          output[ch][i]=mix===1?0:output[ch][i]*(1-mix);
           miss=true;
         }else{
           const original=x+(y-x)*fraction;
-          output[ch][i]=output[ch][i]*(1-mix)+original*mix;
+          output[ch][i]=mix===1?original:output[ch][i]*(1-mix)+original*mix;
         }
       }
       if(transitionLeft>0&&mix>0){
@@ -145,14 +146,22 @@ export function createSourcePCMRenderer({
       renderedFrames+=output[0].length;
       return 0;
     }
-    const result=sourceFrameAt?
-      engine.render(output,state,readFrame,sourceFrames,sourceFrameAt):
-      engine.render(output,state,readFrame,sourceFrames);
-    firstMissingFrame=result.firstMissingFrame;
-    const identityMisses=blendNeutralPCM(output,state,
-      engine.state.pitchSemitones);
+    const direct=directWanted(state,engine.state.pitchSemitones);
+    let synthesisMisses=0;
+    if(direct&&(neutralBlend===null||neutralBlend===1)){
+      for(const channel of output)channel.fill(0);
+      firstMissingFrame=null;synthSkipped=true;
+    }else{
+      if(synthSkipped){engine.reset?.();synthSkipped=false;}
+      const result=sourceFrameAt?
+        engine.render(output,state,readFrame,sourceFrames,sourceFrameAt):
+        engine.render(output,state,readFrame,sourceFrames);
+      firstMissingFrame=result.firstMissingFrame;
+      synthesisMisses=result.missingFrames;
+    }
+    const identityMisses=blendNeutralPCM(output,state,direct);
     const misses=identityOnlyRaw?identityMisses:
-      Math.max(result.missingFrames,identityMisses);
+      Math.max(synthesisMisses,identityMisses);
     missingFrames+=misses;
     renderedFrames+=output[0].length;
     timeline.advance(output[0].length);
@@ -161,6 +170,12 @@ export function createSourcePCMRenderer({
   }
   const api={
     timeline,beginOutputTransition,
+    get rateLinked(){return rateLinked;},
+    get directPCM(){return identityOnlyRaw;},
+    setRateLinked(next){
+      if(typeof next!=="boolean")throw TypeError("rateLinked must be boolean");
+      rateLinked=next;
+    },
     get firstMissingFrame(){return firstMissingFrame;},
     get workerState(){return {...workerState};},
     takeWorkerActivation(){

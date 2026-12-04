@@ -1248,3 +1248,41 @@ test("spectral prefetch detects holes, reverse, freeze and wrapped context",()=>
   p.timeline.seek(13800);
   assert.equal(p.needsSourceWindow(4096,context),11000);
 });
+
+
+test("natural-rate direct PCM preserves stereo samples and gain without synthesis",()=>{
+  const channels=Array.from({length:2},(_,ch)=>Float32Array.from({length:8192},(_,i)=>
+    (ch===0?1:-1)*(.82+.12*Math.sin(i*.71+ch))));
+  for(const speed of [1,-1,.5,-.5,2,-2,.75,-.75]){
+    const opts={speed,startFrame:4096,loopEnabled:true};
+    const p=mk(channels,opts),reference=mk(channels,opts);
+    const pitch=12*Math.log2(Math.abs(speed));
+    const synth={state:{pitchSemitones:pitch},render(){throw Error("unnecessary synthesis");}};
+    const expected=block(reference,128,2).output;
+    const actual=[new Float32Array(128),new Float32Array(128)];
+    assert.equal(p.renderSpectral(actual,synth),0);
+    assert.deepEqual(actual,expected);
+    assert.equal(p.timeline.state.sourceFrame,reference.timeline.state.sourceFrame);
+    assert.equal(p.directPCM,true);
+  }
+});
+test("explicit rate link bypasses mismatched pitch and short loops, zero avoids DC",()=>{
+  const channels=[[.3,.9,-.8,-.5],[.2,-.8,.7,-.4]];
+  const opts={speed:-8,startFrame:2,loopStartFrame:1,loopEndFrame:3,loopEnabled:true};
+  const p=mk(channels,{...opts,rateLinked:true}),reference=mk(channels,opts);
+  let calls=0,resets=0;
+  const synth={state:{pitchSemitones:7},reset(){resets++;},render(out){calls++;out.forEach(c=>c.fill(.25));return {missingFrames:0,firstMissingFrame:null};}};
+  const actual=[new Float32Array(128),new Float32Array(128)];
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.deepEqual(actual,block(reference,128,2).output);
+  assert.equal(calls,0);
+  p.timeline.setSpeed(0);
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.ok(actual.every(c=>c.every(v=>v===0)));
+  assert.equal(calls,0);
+  p.setRateLinked(false);
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.equal(resets,1);assert.equal(calls,1);
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.ok(actual.every(c=>c.every(v=>v===.25)));
+});
