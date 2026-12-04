@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
+import {readFile,writeFile,mkdtemp,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "./test-process-cleanup.mjs";
@@ -653,3 +655,173 @@ test(`native Chrome actual ${profile.model} output follows 0×, reverse and sign
   }finally{await cleanupTestProcesses(browser,[server],"audio gesture HTTP server");}
 });
 }
+
+
+// #182 P2/P3: sample-complete observation during actual live model changes.
+// Reuse the existing PCM observer in a test-only parallel branch. An always
+// connected zero source ensures gaps between retired and replacement routes
+// count as silence rather than disappearing from the observation.
+test("ordinary desktop playback: model changes keep continuous non-silent PCM and the source clock",{
+  timeout:60000
+},async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"audio-lab-switch-outcome-"));
+  const file=path.join(dir,"continuous-440-stereo.wav"),rate=48000,frames=rate*30;
+  const wav=Buffer.alloc(44+frames*4);
+  wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(2,22);
+  wav.writeUInt32LE(rate,24);wav.writeUInt32LE(rate*4,28);wav.writeUInt16LE(4,32);
+  wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(frames*4,40);
+  for(let i=0;i<frames;i++){
+    const x=Math.round(8000*Math.sin(2*Math.PI*440*i/rate));
+    wav.writeInt16LE(x,44+i*4);wav.writeInt16LE(x,46+i*4);
+  }
+  await writeFile(file,wav);
+  const probeSource=await readFile(path.resolve("web-demo/source-pcm-probe.worklet.js"),"utf8");
+  const port=18832;
+  let server,browser;
+  try{
+    server=spawn(pythonCommand,["-m","http.server",String(port),"--bind","127.0.0.1"],{cwd:webRoot,stdio:"ignore"});
+    browser=await puppeteer.launch({
+      executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",
+      headless:true,args:["--no-sandbox","--disable-dev-shm-usage",
+        "--autoplay-policy=no-user-gesture-required","--mute-audio"]});
+    const page=await browser.newPage(),errors=[];
+    await page.setViewport({width:1280,height:800,deviceScaleFactor:1});
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.evaluateOnNewDocument(guard=>{
+      const audit={mutedOutputRoutes:0,audioOutputMuteGains:[]};
+      (0,eval)(`(${guard})`)(window,audit);
+      const connect=AudioNode.prototype.connect;
+      const a=window.__switchOutcome={audit,taps:new Set(),probe:null,nodes:[],events:[]};
+      AudioNode.prototype.connect=function(dest,...rest){
+        const isOutput=dest===this.context.destination||
+          (typeof MediaStreamAudioDestinationNode!=="undefined"&&dest instanceof MediaStreamAudioDestinationNode);
+        if(isOutput&&!a.taps.has(this)){
+          a.taps.add(this);
+          if(a.probe&&a.probe.context===this.context)connect.call(this,a.probe);
+        }
+        return connect.call(this,dest,...rest);
+      };
+      a.prepare=async source=>{
+        const first=[...a.taps][0];
+        if(!first)throw Error("no production output route");
+        const ctx=first.context,url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));
+        try{await ctx.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
+        a.probe=new AudioWorkletNode(ctx,"audio-lab-pcm-probe",{
+          numberOfInputs:1,numberOfOutputs:1,channelCount:2,
+          channelCountMode:"explicit",outputChannelCount:[2]});
+        for(const tap of a.taps)if(tap.context===ctx)connect.call(tap,a.probe);
+        a.constant=ctx.createConstantSource();a.constant.offset.value=0;
+        connect.call(a.constant,a.probe);a.constant.start();
+        // Native (guarded) connect prevents this test tap from producing audio
+        // or being captured by its own route observer.
+        connect.call(a.probe,ctx.destination);
+        let id=0;
+        a.request=op=>new Promise((resolve,reject)=>{
+          const request=++id;
+          const timer=setTimeout(()=>{a.probe.port.removeEventListener("message",listener);
+            reject(Error("continuous PCM probe timeout"));},5000);
+          function listener(e){
+            if(e.data.id!==request)return;
+            clearTimeout(timer);a.probe.port.removeEventListener("message",listener);
+            resolve(e.data.stats);
+          }
+          a.probe.port.addEventListener("message",listener);a.probe.port.start();
+          a.probe.port.postMessage({op,id:request});
+        });
+      };
+      const Native=window.AudioWorkletNode;
+      window.AudioWorkletNode=class extends Native{
+        constructor(ctx,name,options){
+          super(ctx,name,options);
+          if(name!=="audio-lab-source-pcm")return;
+          const node=a.nodes.length+1,mode=options.processorOptions.processingMode;
+          a.nodes.push({node,mode,initialFrame:options.processorOptions.startFrame});
+          this.port.addEventListener("message",e=>{
+            const {type,sourceFrame,speed,pitchSemitones,running,missingFrames,outputTime}=e.data;
+            if(type==="progress"||type==="render-applied")
+              a.events.push({node,mode:e.data.processingMode??mode,type,sourceFrame,speed,pitchSemitones,running,missingFrames,outputTime});
+          });this.port.start();
+        }
+      };
+    },installTestAudioSilenceGuard.toString());
+    await page.goto("http://127.0.0.1:"+port+"/",{waitUntil:"domcontentloaded",timeout:20000});
+    await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:15000});
+    await (await page.$("#audio-file")).uploadFile(file);
+    await page.waitForSelector("#play-main:not([disabled])",{timeout:15000});
+    const edit=async(id,value)=>{
+      await page.click(id);await page.click(id);await page.keyboard.down("Control");
+      try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+      await page.keyboard.type(String(value));await page.keyboard.press("Enter");
+      assert.equal(Number(await page.$eval(id,e=>e.value)),value);
+    };
+    await edit("#granular-speed-value",.5);await edit("#granular-pitch-value",3);
+    await page.click("#play-main");
+    const routes={pv:"pv-phase-locked",spectral:"spectral-realtime",live:"rust-engine3-source-time",granular:"granular-experimental"};
+    const ready=mode=>page.waitForFunction(route=>
+      document.querySelector("#rt-telemetry").dataset.pcmTransport===route&&
+      document.querySelector("#granular-optin-status").dataset.renderRunning==="true"&&
+      document.querySelector("#granular-optin-status").dataset.renderSpeed==="0.5"&&
+      document.querySelector("#granular-optin-status").dataset.renderPitch==="3",
+      {timeout:15000},routes[mode]);
+    await ready("pv");
+    await page.waitForFunction(()=>window.__switchOutcome.taps.size>=2,{timeout:10000});
+    await page.evaluate(source=>window.__switchOutcome.prepare(source),probeSource);
+    const waitAudio=seconds=>page.evaluate(async seconds=>{
+      const ctx=window.__switchOutcome.probe.context,start=ctx.currentTime,wall=performance.now();
+      while(ctx.currentTime-start<seconds){
+        if(ctx.state!=="running"||performance.now()-wall>10000)
+          throw Error("switch probe audio clock did not advance");
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+    },seconds);
+    await waitAudio(.4);
+    const results=[];
+    for(const mode of ["spectral","live","granular","pv"]){
+      await page.click("#settings-open");
+      await page.evaluate(()=>window.__switchOutcome.request("arm"));
+      const before=await page.evaluate(()=>{
+        const a=window.__switchOutcome;
+        return {index:a.events.length,node:a.nodes.at(-1),count:a.nodes.length,time:a.probe.context.currentTime,
+          previous:a.events.filter(e=>e.running).at(-1),
+          missing:Math.max(0,...a.events.map(e=>e.missingFrames??0))};
+      });
+      await page.select("#lab-model",mode);
+      await page.click("#settings-close");
+      await ready(mode);await waitAudio(.5);
+      const result=await page.evaluate(async({mode,before})=>{
+        const a=window.__switchOutcome;
+        const stats=await a.request("disarm"),sampleRate=a.probe.context.sampleRate;
+        const previous=before.previous;
+        const after=a.events.slice(before.index).filter(e=>e.mode===mode&&e.running);
+        const first=after[0],last=after.at(-1);
+        return {mode,elapsed:a.probe.context.currentTime-before.time,
+          channels:stats.channels.map(c=>({frames:c.frames,zeroMs:1000*c.maxZeroRun/sampleRate,
+            rms:c.rms,maxStep:c.maxStep,maxAbs:c.maxAbs})),
+          previousFrame:previous?.sourceFrame,firstFrame:first?.sourceFrame,lastFrame:last?.sourceFrame,
+          newNode:a.nodes.at(-1),sameNode:a.nodes.length===before.count,
+          missing:Math.max(0,...after.map(e=>e.missingFrames||0)),
+          muted:a.audit.audioOutputMuteGains.every(x=>x===0)};
+      },{mode,before});
+      results.push(result);
+    }
+    console.log("LIVE_MODEL_SWITCH_CONTINUITY "+JSON.stringify({results,errors,
+      observation:"sample-complete sum of pre-device direct/media route gains; not physical DAC latency"}));
+    assert.deepEqual(errors,[]);
+    for(const r of results){
+      assert.ok(r.muted&&r.channels.length===2&&r.channels.every(c=>c.frames>rate*.4&&c.rms>.001),
+        "probe must observe the actual stereo output continuously: "+JSON.stringify(r));
+      assert.ok(Number.isFinite(r.previousFrame)&&Number.isFinite(r.firstFrame)&&Number.isFinite(r.lastFrame),
+        "source clock must be observed on both sides of selection: "+JSON.stringify(r));
+    }
+    // 10 ms is a provisional engineering gate for this sustained tone,
+    // not a claim that shorter discontinuities are inaudible.
+    const findings=results.filter(r=>!r.sameNode||r.missing!==0||
+      r.channels.some(c=>!Number.isFinite(c.rms)||c.zeroMs>10)||
+      r.firstFrame<r.previousFrame-128);
+    assert.deepEqual(findings,[],"ordinary model selection must not interrupt ongoing audio or roll back the source position");
+  }finally{
+    try{await cleanupTestProcesses(browser,server?[server]:[],"model switch continuity HTTP server");}
+    finally{await rm(dir,{recursive:true,force:true});}
+  }
+});

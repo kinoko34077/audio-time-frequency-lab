@@ -874,8 +874,8 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
           nodes.push({node,mode});
           this.port.addEventListener("message",e=>{
             const {type,missingFrames,firstMissingFrame,frame,refillId,sourceFrame,speed,pitchSemitones,running,message}=e.data;
-            if(["progress","need-window","window-accepted","error","fatal-error","underrun"].includes(type))
-              events.push({node,mode,type,missingFrames,firstMissingFrame,frame,refillId,sourceFrame,speed,pitchSemitones,running,message,at:performance.now()});
+            if(["progress","render-applied","need-window","window-accepted","error","fatal-error","underrun"].includes(type))
+              events.push({node,mode:e.data.processingMode??mode,type,missingFrames,firstMissingFrame,frame,refillId,sourceFrame,speed,pitchSemitones,running,message,at:performance.now()});
           });
           this.port.start();
           this.addEventListener("processorerror",()=>events.push({node,mode,type:"processorerror"}));
@@ -910,7 +910,9 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
       for(const mode of Object.keys(routes)){
         const current=await page.$eval("#lab-model",e=>e.value);
         const before=await page.evaluate(()=>({
-          nodes:window.__pitchOutcome.nodes.length,paths:window.__pitchOutcome.paths.length
+          nodes:window.__pitchOutcome.nodes.length,paths:window.__pitchOutcome.paths.length,
+          index:window.__pitchOutcome.events.length,
+          missing:Math.max(0,...window.__pitchOutcome.events.filter(e=>e.type==="progress").map(e=>e.missingFrames??0))
         }));
         if(current!==mode){
           await page.click("#settings-open");await page.select("#lab-model",mode);
@@ -926,8 +928,9 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
             const current=a.nodes.at(-1);
             const route=a.paths.at(-1);
             if(!route||!current)return {mode,setting,error:"no actual output route"};
-            if(current.mode!==mode||(switched&&(current.node<=before.nodes||a.paths.length<=before.paths)))
-              return {mode,setting,error:"old renderer or output route still active",current,before};
+            const active=a.events.filter(e=>(e.type==="progress"||e.type==="render-applied")&&e.running).at(-1);
+            if(active?.mode!==mode||a.nodes.length!==before.nodes||a.paths.length!==before.paths)
+              return {mode,setting,error:"wrong active renderer or restarted output",current,before,active};
             const analyser=route.analyser,context=analyser.context;
             const windowSeconds=analyser.fftSize/context.sampleRate;
             const waitForAudioAdvance=async(seconds)=>{
