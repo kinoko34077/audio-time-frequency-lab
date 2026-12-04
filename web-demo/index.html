@@ -187,6 +187,9 @@
               <span class="inline-number"><input id="granular-speed-value" type="number" min="-8" max="8" step="any" value="1" inputmode="decimal" aria-label="再生速度の精密入力（倍）"><span class="player-tune-unit" aria-hidden="true">×</span></span>
               <output id="granular-speed-output" for="granular-speed" hidden>1.00×</output>
             </div>
+            <button type="button" id="granular-rate-link" aria-pressed="false" aria-label="速度と音程を連動（音程補正なし）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 .6l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.6l-3 3a5 5 0 0 0 7 7l2-2"/></svg>
+            </button>
             <div class="player-tune-control">
               <label id="granular-pitch-label" for="granular-pitch" tabindex="0" aria-haspopup="menu" title="長押し・右クリック・Shift+F10で音程を0半音に戻す">音程</label>
               <input id="granular-pitch" type="range" min="-12" max="12" step=".1" value="0" aria-label="音程の変更">

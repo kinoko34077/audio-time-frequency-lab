@@ -1720,3 +1720,13 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 .player-output-level button[aria-pressed="true"]{background:#62d7b7;color:#062b24;border-color:#62d7b7}
 .player-output-level output{text-align:right;font-variant-numeric:tabular-nums;color:#c7ded8}
 #granular-pitch-label{cursor:context-menu;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+
+/* Link occupies the existing label gutter between rows, never a grid track. */
+.player-tune-grid{position:relative}
+#granular-rate-link{position:absolute;z-index:2;left:16px;top:50%;transform:translate(-50%,-50%);
+  width:24px;height:22px;min-width:0;min-height:0;padding:2px;display:grid;place-items:center;
+  border:0;border-radius:5px;background:#10262d;color:#8aa6a1;touch-action:manipulation}
+#granular-rate-link svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#granular-rate-link[aria-pressed="true"]{color:#70e6bb;background:#173b37}
+#granular-rate-link:focus-visible{outline:2px solid #a0ebd5;outline-offset:-1px}
+#granular-rate-link:disabled{opacity:.4}

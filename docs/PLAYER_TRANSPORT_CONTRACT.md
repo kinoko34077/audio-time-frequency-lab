@@ -201,3 +201,7 @@ The existing R2 **bounded window cache, source timeline, AudioWorklet node and h
 - The host bounds rapid gesture destinations to one in-flight atomic PCM seek-window transfer and one replaceable latest target. A drag that begins during Worklet registration is reconciled to the last available source position **while still paused** before `play`; a still-moving gesture is followed afterward rather than postponing audio startup indefinitely.
 - Command ACK and `render-applied` are separate; render receipts while paused have `running=false` and must not be described as audible. The first `running=true` render following a deferred stopped drag is checked against the final decoded-rate source-frame coordinate in native Chrome, not merely against an arbitrary threshold.
 - This is a bounded functional gesture result. Natural clicks, actual recorded music/transients, subjective pitch quality, output-device latency, CPU/GC and physical touch/Safari acceptance are unverified; R2 stays the first unfinished checkpoint. Do not treat a Chromium mouse test as an iPhone test.
+
+
+### 補正不要の直接PCM・速度音程連動（#182候補）
+通常連続PCMモデルの選択状態は保持し、音程比と符号付き速度の絶対値が一致する場合（非ゼロ、従来の独立極短A/B合成境界を除く）は原PCMの位置読出しとリサンプリングを使用し、定常時の再合成を行わない。鎖ボタンで明示連動した場合は元の独立音程を保持したまま全速度範囲で直接PCM、極短A/Bも原PCM反復、0倍はDC回避のため無音。音程欄は速度から導出（12log2(abs(speed))、0では未定義）し、解除すると従前の独立音程指定に戻る。独立0倍の可聴freezeは保持。ボタンは既存ラベル間に置き行間を増やさない。任意個別波長選択時は連動解除を通知し独立処理へ戻る。本変更は連動解除の短時間遷移・音声連続性・実操作・実機/聴感を別々に検証する。リサンプリング補間による帯域変化や高速時のaliasは原理上残り得る。

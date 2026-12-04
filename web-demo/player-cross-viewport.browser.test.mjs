@@ -355,6 +355,21 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         await page.click("button[data-wheel-cancel]");
         await page.waitForFunction(()=>document.querySelector("#vr-wheel-overlay").hidden);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+        const tuneGeometry=()=>page.evaluate(()=>[...document.querySelectorAll(".player-tune-control")].map(el=>{
+          const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+        }));
+        const preLink=await tuneGeometry();
+        const independentPitch=await page.$eval("#granular-pitch-value",el=>el.value);
+        const speedForLink=Number(await page.$eval("#granular-speed-value",el=>el.value));
+        if(profile.touch)await page.tap("#granular-rate-link");else await page.click("#granular-rate-link");
+        assert.equal(await page.$eval("#granular-rate-link",el=>el.getAttribute("aria-pressed")),"true");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.disabled),true);
+        assert.ok(Math.abs(Number(await page.$eval("#granular-pitch-value",el=>el.value))-12*Math.log2(Math.abs(speedForLink)))<.000001);
+        assert.deepEqual(await tuneGeometry(),preLink,"link adds no row or gap");
+        if(profile.touch)await page.tap("#granular-rate-link");else await page.click("#granular-rate-link");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.disabled),false);
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),independentPitch);
+        assert.deepEqual(await tuneGeometry(),preLink);
         await page.focus("#granular-pitch-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         await new Promise(resolve=>setTimeout(resolve,80));
