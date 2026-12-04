@@ -405,6 +405,8 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.equal(await page.$eval("#granular-pitch-value",el=>getComputedStyle(el).userSelect),"none");
         for(const [kind,edited,original] of [["speed","0.62","-1.237"],["pitch","-3.2","7.1234"]]){
           const selector="#granular-"+kind+"-value";
+          const readBox=await page.$eval(selector,el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {height:r.height,width:r.width,background:s.backgroundColor,shadow:s.boxShadow};});
+          assert.equal(readBox.shadow,"none");
           // Real two independent pointer sequences, not clickCount:2 or
           // direct DOM mutation. Verify typed values and canonical slider.
           if(profile.touch)await page.tap(selector);else await page.click(selector);
@@ -412,6 +414,11 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           if(profile.touch)await page.tap(selector);else await page.click(selector);
           assert.equal(await page.$eval(selector,el=>!el.readOnly&&document.activeElement===el),true,kind+" double activation");
           assert.equal(await page.$eval(selector,el=>getComputedStyle(el).userSelect),"text");
+          const editBox=await page.$eval(selector,el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {height:r.height,width:r.width,background:s.backgroundColor,shadow:s.boxShadow};});
+          assert.notEqual(editBox.background,readBox.background,"editing is visibly distinct");
+          assert.notEqual(editBox.shadow,"none","editing shows an input border");
+          assert.equal(editBox.height,readBox.height,"editing cannot grow the row");
+          assert.equal(editBox.width,readBox.width,"activation cannot grow the value");
           await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
           await page.keyboard.type(edited);await page.keyboard.press("Enter");
           assert.equal(await page.$eval(selector,el=>el.value),edited);
@@ -422,6 +429,16 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
           await page.keyboard.type(original);await page.keyboard.press("Enter");
           assert.equal(await page.$eval(selector,el=>el.value),original);
+          assert.equal(await page.$eval(selector,el=>el.readOnly),true);
+          assert.equal(await page.$eval(selector,el=>getComputedStyle(el).boxShadow),"none");
+          if(profile.touch){await page.tap(selector);await page.tap(selector);}
+          else{await page.click(selector);await page.click(selector);}
+          assert.equal(await page.$eval(selector,el=>!el.readOnly&&document.activeElement===el),true);
+          await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+          await page.keyboard.type(edited);await page.keyboard.press("Escape");
+          assert.equal(await page.$eval(selector,el=>el.value),original,"Escape restores the pre-edit value");
+          assert.equal(await page.$eval(selector,el=>el.readOnly),true);
+          assert.equal(await page.$eval(selector,el=>getComputedStyle(el).boxShadow),"none");
         }
         assert.equal(await page.$eval("#player-volume-panel",el=>el.hidden),true);
         const headerBefore=await page.$eval(".header",el=>el.getBoundingClientRect().height);
@@ -469,7 +486,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
               await page.waitForSelector("#fw-unit-snap-menu:not([hidden])",{timeout:2500});
               await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
               await new Promise(resolve=>setTimeout(resolve,80));
-              assert.ok(await page.$eval("#fw-unit-snap-menu",el=>!el.hidden&&el.textContent.includes(kind==="speed"?"速度を1倍に戻す":"音程を0半音に戻す")));
+              assert.ok(await page.$eval("#fw-unit-snap-menu",(el,k)=>!el.hidden&&el.textContent.includes(k==="speed"?"速度を1倍に戻す":"音程を0半音に戻す"),kind));
             }finally{await touch.detach();}
             await page.keyboard.press("Escape");
           }

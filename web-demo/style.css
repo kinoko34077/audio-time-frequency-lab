@@ -1711,6 +1711,11 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 #position-options{pointer-events:auto;background:transparent;border:0;color:inherit;padding:0 5px;font:inherit}
 .inline-number input[readonly]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:context-menu;touch-action:manipulation}
 .inline-number input:not([readonly]){user-select:text;-webkit-user-select:text}
+/* Values read as text until explicit editing. Keep the existing field box
+   dimensions: an inset border distinguishes editing without moving the rail. */
+body.model-lab .inline-number input[type=number][readonly]{border-bottom-color:transparent;background:transparent;box-shadow:none}
+body.model-lab .inline-number input[type=number]:not([readonly]):not(:disabled){border-bottom-color:transparent;background:#10262d;box-shadow:inset 0 0 0 1px #6ccbb3;border-radius:3px;cursor:text}
+body.model-lab .inline-number input[type=number][readonly]:focus-visible{outline:1px dotted #6ccbb3;outline-offset:-2px}
 
 /* One shared transport surface, unchanged play/shuttle targets. */
 .player-output-level{position:relative;flex:0 0 38px;width:38px;min-width:38px;margin:0;overflow:visible}
