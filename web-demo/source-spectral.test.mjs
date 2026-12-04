@@ -672,3 +672,39 @@ test("mixed stereo partials do not accumulate relative phase during a pitched fr
   }
   console.log("STEREO_MIXED_PHASE_DRIFT "+JSON.stringify(evidence));
 });
+
+test("spectral pitch and device-rate conversion preserve isolated partial gain without normalizing output",()=>{
+  const sourceRate=48000,frames=65536,amplitude=.125,total=12288;
+  const conditions=[
+    [44100,0,440],[44100,3,440],[48000,3,440],
+    [48000,-6,440],[48000,12,220],[44100,12,8000],
+    [48000,0,468.75]
+  ];
+  for(const phaseLock of [false,true]){
+    for(const [outputRate,pitch,hz] of conditions){
+      const pcm=Float32Array.from({length:frames},(_,i)=>
+        amplitude*Math.sin(2*Math.PI*hz*i/sourceRate));
+      const synth=createSpectralTimePitch({sourceSampleRate:sourceRate,
+        outputSampleRate:outputRate,channelCount:1,pitchSemitones:pitch,phaseLock});
+      const out=new Float32Array(total);
+      for(let i=0;i<total;i+=128){
+        const state={sourceFrame:16000+i*.5*sourceRate/outputRate,
+          speed:.5,loopEnabled:false};
+        const result=synth.render([out.subarray(i,i+128)],state,(_,j)=>pcm[j],frames);
+        assert.equal(result.missingFrames,0);
+      }
+      let cos=0,sin=0;
+      const begin=4096,count=total-begin,targetHz=hz*2**(pitch/12);
+      for(let i=begin;i<total;i++){
+        const theta=2*Math.PI*targetHz*i/outputRate;
+        cos+=out[i]*Math.cos(theta);sin+=out[i]*Math.sin(theta);
+      }
+      const gainDb=20*Math.log10(2*Math.hypot(cos,sin)/count/amplitude);
+      // Initial engineering bound for isolated tones only: measured
+      // representative matrix after the mapping fix is -1.061..+.010 dB.
+      // This does not certify broadband music, edge bins or listening quality.
+      assert.ok(Number.isFinite(gainDb)&&Math.abs(gainDb)<=1.2,
+        JSON.stringify({phaseLock,outputRate,pitch,hz,gainDb}));
+    }
+  }
+});
