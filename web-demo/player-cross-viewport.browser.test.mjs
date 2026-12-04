@@ -181,7 +181,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
                 getComputedStyle(stroke).stroke!=="none");
             })(),
             speedLabel:box("#granular-speed-label"),
-            pitchLabel:box(".player-tune-control:nth-child(2) > label"),
+            pitchLabel:box("#granular-pitch-label"),
             play:box("#play-main"),speed:box("#granular-speed-value"),
             pitch:box("#granular-pitch-value"),
             tune:box("#granular-optin-controls"),
