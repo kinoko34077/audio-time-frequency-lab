@@ -49,7 +49,17 @@ export function createAmTimePitch({sourceSampleRate,outputSampleRate,
     }
     return count?Math.sqrt(power/count):null;
   }
+  // The carrier and envelope both read original PCM around their analysis
+  // centers. Preserve the existing spectral prefetch contract through this
+  // wrapper; the cache owner can request the full context before a miss.
+  const carrierContext=pv.sourceContext;
+  const sourceContext=Object.freeze({
+    ...carrierContext,
+    before:Math.max(carrierContext.before,radius+1),
+    after:Math.max(carrierContext.after,radius+1)
+  });
   return {
+    sourceContext,
     get state(){return {
       algorithm:"am-envelope-pv-continuous",
       carrierAlgorithm:pv.state.algorithm,

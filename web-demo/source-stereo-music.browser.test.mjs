@@ -918,19 +918,31 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
         }
         try{
           await ready(mode,setting.speed,setting.pitch);
-          // Give the analyser a full post-switch FFT window; then read actual
-          // output, not a requested value or a command acknowledgement.
-          await sleep(1000);
+          // A wall-clock sleep can leave unfilled FFT history when the
+          // realtime context advances slowly. Measure the same settled
+          // signal in audio time, never by waiting for nonzero amplitude.
           const result=await page.evaluate(async({mode,setting,before,switched})=>{
             const a=window.__pitchOutcome,expected=440*2**(setting.pitch/12);
             const current=a.nodes.at(-1);
             const route=a.paths.at(-1);
             if(!route||!current)return {mode,setting,error:"no actual output route"};
-            if(current.mode!==mode||(switched&&current.node<=before.nodes))
-              return {mode,setting,error:"old renderer still active",current,before};
-            const samples=[];
+            if(current.mode!==mode||(switched&&(current.node<=before.nodes||a.paths.length<=before.paths)))
+              return {mode,setting,error:"old renderer or output route still active",current,before};
+            const analyser=route.analyser,context=analyser.context;
+            const windowSeconds=analyser.fftSize/context.sampleRate;
+            const waitForAudioAdvance=async(seconds)=>{
+              const startAudio=context.currentTime,startWall=performance.now();
+              while(context.currentTime-startAudio<seconds){
+                if(context.state!=="running"||performance.now()-startWall>10000)
+                  throw Error("audio clock did not advance through measurement window");
+                await new Promise(resolve=>setTimeout(resolve,20));
+              }
+              return {audioMs:1000*(context.currentTime-startAudio),
+                wallMs:performance.now()-startWall};
+            };
+            const settle=await waitForAudioAdvance(Math.max(1,windowSeconds));
+            const samples=[],intervals=[];
             for(let n=0;n<3;n++){
-              const analyser=route.analyser;
               const spec=new Float32Array(analyser.frequencyBinCount);
               analyser.getFloatFrequencyData(spec);
               const signal=new Float32Array(analyser.fftSize);
@@ -950,7 +962,8 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
               samples.push({hz,cents:1200*Math.log2(hz/expected),peakDb:m,
                 finite:signal.every(Number.isFinite),rms:Math.sqrt(sum/signal.length),
                 zeroMs:1000*maxZeroRun/analyser.context.sampleRate,maxStep});
-              await new Promise(resolve=>setTimeout(resolve,360));
+              // Preserve the final missing/error observation interval too.
+              intervals.push(await waitForAudioAdvance(.36));
             }
             const events=a.events.filter(e=>e.node===current.node);
             return {mode,setting,expected,samples,node:current.node,
@@ -958,7 +971,7 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
               errors:events.filter(e=>["error","fatal-error","underrun","processorerror"].includes(e.type)),
               missEvents:events.filter(e=>e.type==="progress"&&e.firstMissingFrame!=null).slice(0,12),
               refills:events.filter(e=>["need-window","window-accepted"].includes(e.type)).slice(0,24),
-              outputRoute:route.kind};
+              outputRoute:route.kind,windowMs:1000*windowSeconds,settle,intervals};
           },{mode,setting,before,switched:current!==mode});
           observations.push(result);
           // 10 cents is a proposed initial sustained-tone engineering bound,
