@@ -152,7 +152,9 @@ export function createSourcePCMRenderer({
       for(const channel of output)channel.fill(0);
       firstMissingFrame=null;synthSkipped=true;
     }else{
-      if(synthSkipped){engine.reset?.();synthSkipped=false;}
+      // The outer raw/synth crossfade owns this boundary. An engine fade
+      // from stale (or never-rendered) samples would attenuate it twice.
+      if(synthSkipped){engine.reset?.({transition:false});synthSkipped=false;}
       const result=sourceFrameAt?
         engine.render(output,state,readFrame,sourceFrames,sourceFrameAt):
         engine.render(output,state,readFrame,sourceFrames);

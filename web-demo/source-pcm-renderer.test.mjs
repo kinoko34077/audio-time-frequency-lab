@@ -1271,7 +1271,7 @@ test("explicit rate link bypasses mismatched pitch and short loops, zero avoids 
   const opts={speed:-8,startFrame:2,loopStartFrame:1,loopEndFrame:3,loopEnabled:true};
   const p=mk(channels,{...opts,rateLinked:true}),reference=mk(channels,opts);
   let calls=0,resets=0;
-  const synth={state:{pitchSemitones:7},reset(){resets++;},render(out){calls++;out.forEach(c=>c.fill(.25));return {missingFrames:0,firstMissingFrame:null};}};
+  const synth={state:{pitchSemitones:7},reset(options){assert.deepEqual(options,{transition:false});resets++;},render(out){calls++;out.forEach(c=>c.fill(.25));return {missingFrames:0,firstMissingFrame:null};}};
   const actual=[new Float32Array(128),new Float32Array(128)];
   assert.equal(p.renderGranular(actual,synth),0);
   assert.deepEqual(actual,block(reference,128,2).output);

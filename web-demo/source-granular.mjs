@@ -63,8 +63,9 @@ export function createGranularTimePitch({
       if(Math.abs(delta)>16)beginTransition();
       for(const [k,anchor] of grains)grains.set(k,anchor+delta);
     },
-    reset(){
-      beginTransition();grains.clear();grainRatios.clear();outputFrames=0;
+    reset({transition=true}={}){
+      if(transition)beginTransition();else transitionLeft=0;
+      grains.clear();grainRatios.clear();outputFrames=0;
     },
     render(output,state,read,sourceFrames){
       if(!Array.isArray(output)||output.length!==channelCount||

@@ -64,8 +64,8 @@ export function createAmTimePitch({sourceSampleRate,outputSampleRate,
       if(!finite(delta))throw RangeError("invalid AM scratch displacement");
       pv.shiftSource(delta);
     },
-    reset(){
-      pv.reset();
+    reset(options){
+      pv.reset(options);
       sourceEnvelope=0;processedPower=0;gain=1;outputFrames=0;
       sourcePeak=0;correctionFrames=0;
     },

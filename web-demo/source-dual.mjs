@@ -125,8 +125,8 @@ export function createDualTimePitch({
       }
     },
     beginTransition(){pv.beginTransition();wsola.beginTransition();},
-    reset(){
-      pv.reset();wsola.reset();
+    reset(options){
+      pv.reset(options);wsola.reset(options);
       renderedFrames=0;hold=0;prevGain=0;
       bestLag=0;lastTrigger=-Infinity;lastAttackSource=-Infinity;
     },
