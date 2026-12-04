@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {createSourcePCMRenderer,chooseSourceWindowStart,SOURCE_WINDOW_FRAMES,SOURCE_WINDOW_SLOTS} from "./source-pcm-renderer.mjs";
 import {createSpectralTimePitch} from "./source-spectral.mjs";
 import {createAmTimePitch} from "./source-am.mjs";
+import {createDualTimePitch} from "./source-dual.mjs";
 
 const mk=(source,opts={})=>{
   const channels=source.map(a=>Float32Array.from(a));
@@ -1252,24 +1253,25 @@ test("spectral prefetch detects holes, reverse, freeze and wrapped context",()=>
 
 
 
-test("AM prefetch preserves the carrier analysis context across delayed PCM refill",()=>{
-  const sourceFrames=1000000,sourceSampleRate=48000,outputSampleRate=44100;
+function delayedCarrierRefill(createModel,{outputSampleRate=44100,channelCount=2,
+  startOffset=4000,delay=4,blocks=56}={}){
+  const sourceFrames=1000000,sourceSampleRate=48000;
   const boundary=317996,speed=.5;
-  const p=createSourcePCMRenderer({sourceFrames,sourceSampleRate,outputSampleRate,
-    channelCount:2,startFrame:boundary-4000,speed});
-  const install=start=>p.installWindow(start,Array.from({length:2},
+  const config={sourceFrames,sourceSampleRate,outputSampleRate,channelCount};
+  const p=createSourcePCMRenderer({...config,startFrame:boundary-startOffset,speed});
+  const install=start=>p.installWindow(start,Array.from({length:channelCount},
     ()=>new Float32Array(65536).fill(.1)));
   install(boundary-65536);
-  const model=createAmTimePitch({sourceSampleRate,outputSampleRate,channelCount:2});
-  const output=[new Float32Array(128),new Float32Array(128)];
+  const model=createModel(config);
+  const output=Array.from({length:channelCount},()=>new Float32Array(128));
   let pending=null,firstRequest=null;
   const request=(frame,i)=>{
     if(frame===null||pending)return;
     firstRequest??={frame,block:i};
-    // The host returns the range after three additional render quanta.
-    pending={frame,due:i+4};
+    // The host returns the range after delay-1 additional render quanta.
+    pending={frame,due:i+delay};
   };
-  for(let i=0;i<56;i++){
+  for(let i=0;i<blocks;i++){
     if(pending&&i===pending.due){
       install(chooseSourceWindowStart(pending.frame,sourceFrames,65536,speed));
       pending=null;
@@ -1278,8 +1280,24 @@ test("AM prefetch preserves the carrier analysis context across delayed PCM refi
     if(missing)request(p.firstMissingFrame,i);
     if((i+1)%8===0)request(p.needsSourceWindow(4096,model.sourceContext),i);
   }
-  assert.equal(p.statistics.missingFrames,0,{firstRequest});
-  assert.deepEqual(firstRequest,{frame:boundary,block:7});
+  return {missing:p.statistics.missingFrames,firstRequest};
+}
+test("AM prefetch preserves the carrier analysis context across delayed PCM refill",()=>{
+  const result=delayedCarrierRefill(createAmTimePitch);
+  assert.deepEqual(result,{missing:0,firstRequest:{frame:317996,block:7}});
+});
+test("Dual prefetch preserves the long PV analysis context across delayed PCM refill",()=>{
+  for(const [shortFrames,longFrames,startOffset,blocks,outputSampleRate,delay,requestBlock] of [
+    [512,2048,4000,64,44100,4,7],
+    [512,2048,4000,64,48000,8,7],
+    [1024,8192,10000,160,44100,8,15],
+    [1024,8192,10000,160,48000,4,23]
+  ]){
+    const result=delayedCarrierRefill(config=>createDualTimePitch({...config,
+      shortFrames,longFrames}),{outputSampleRate,channelCount:1,startOffset,delay,blocks});
+    assert.deepEqual(result,{missing:0,firstRequest:{frame:317996,block:requestBlock}},
+      {shortFrames,longFrames,outputSampleRate,delay});
+  }
 });
 test("AM prefetch includes the envelope context when it exceeds the carrier halo",()=>{
   const sourceSampleRate=192000,outputSampleRate=48000;
