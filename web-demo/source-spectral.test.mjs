@@ -215,18 +215,21 @@ test("source movement + reversal preserves continuous output and explicit fade b
 });
 
 test("real PV mode peak-locks neighboring spectral bins but retains signed source-time and non-DC freeze",()=>{
-  for(const speed of [-1,0,1]){
-    const a=render(speed,0,8192,{phaseLock:true});
-    const b=render(speed,0,8192,{phaseLock:false});
+  for(const [speed,pitch] of [[-1,0],[0,0],[1,0],[-1,1]]){
+    const a=render(speed,pitch,8192,{phaseLock:true});
+    const b=render(speed,pitch,8192,{phaseLock:false});
     assert.equal(a.misses,0,{speed});
     assert.ok(Math.abs(a.end-(CENTER+8192*speed))<1,{speed,frame:a.end});
     assert.ok(rms(a.output[0].subarray(2048))>.04,{speed,
       rms:rms(a.output[0].subarray(2048))});
     assert.ok(a.output[0].every(Number.isFinite));
     const diff=rms(a.output[0].map((x,i)=>x-b.output[0][i]).subarray(1024));
-    if(speed===1)
+    if(Math.abs(speed)===1&&pitch===0){
       assert.ok(diff<1e-5,{speed,diff},
-        "1x/0 semitone must be original PCM in both models");
+        "±1x/0 semitone must be original PCM in both models");
+      for(let ch=0;ch<2;ch++)for(let i=0;i<8192;i++)
+        assert.equal(a.output[ch][i],source[ch][CENTER+i*speed]);
+    }
     else
       assert.ok(diff>1e-6,{speed,diff},
         "PV must apply real peak-phase locking when processing is requested");

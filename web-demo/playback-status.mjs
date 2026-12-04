@@ -1,4 +1,5 @@
 import {MODEL_LABELS} from "./model-route.mjs";
+import {naturalPitchSemitones} from "./source-timeline.mjs";
 const TRANSPORT_LABELS={playing:'再生中',paused:'一時停止中',stopped:'停止中'};
 const PHASE_LABELS={
   ready:'次回再生で適用',pending:'反映中',applied:'反映済み',
@@ -14,13 +15,18 @@ function signed(value,digits){
 }
 
 export function formatPlaybackStatus({transport,phase,model,individual=false,
-  speed,pitch}){
+  speed,pitch,rateLinked=false}){
   const transportLabel=TRANSPORT_LABELS[transport];
   const phaseLabel=PHASE_LABELS[phase];
   const modelLabel=MODEL_LABELS[model];
   if(!transportLabel||!phaseLabel||!modelLabel)
     throw new RangeError('unknown playback status value');
   const selectedModel=modelLabel+(individual?'・個別波長':'');
+  if(rateLinked){
+    const natural=naturalPitchSemitones(speed);
+    return `${transportLabel}・${phaseLabel}・音程連動（原PCM）\n`+
+      `${signed(speed,3)}×・${natural===null?"—":signed(natural,3)+"半音"}`;
+  }
   return `${transportLabel}・${phaseLabel}・${selectedModel}\n`+
     `${signed(speed,3)}×・${signed(pitch,3)}半音`;
 }

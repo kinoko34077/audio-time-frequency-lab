@@ -69,8 +69,8 @@ export function createSpectralTimePitch({
   let fadeLeft=0,outputFrames=0,nextStart=-N+H,initialized=false;
   let pitch=0,ratio=1,revision=0;
   function beginTransition(){fadeFrom.set(last);fadeLeft=FADE;}
-  function reset(){
-    beginTransition();
+  function reset({transition=true}={}){
+    if(transition)beginTransition();else fadeLeft=0;
     for(const buffer of ola)buffer.fill(0);
     norm.fill(0);outputFrames=0;nextStart=-N+H;initialized=false;
   }

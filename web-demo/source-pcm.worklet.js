@@ -299,6 +299,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           case "speed":
             if(this.processingMode==="worker")
               throw Error("legacy Worker speed changes must reset the Worker generation");
+            if(this.renderer.rateLinked&&(previousSpeed===0)!==(m.speed===0))
+              this.renderer.beginOutputTransition();
             t.setSpeed(m.speed);
             // Keep existing overlap grains/phase and output-time epoch. The
             // renderer joins speed updates through its active OLA windows;
@@ -306,6 +308,9 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             if(this.processingMode!=="pv"&&this.processingMode!=="spectral")
               this.synth?.beginTransition();
             break;
+          case "rate-link":
+            if(!this.synth)throw RangeError("rate link requires a continuous source PCM model");
+            this.renderer.setRateLinked(m.enabled);break;
           case "pitch":
             if(this.processingMode==="worker")
               throw Error("legacy Worker pitch changes must reset the Worker generation");
@@ -331,7 +336,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
         // on direction. Same-direction magnitude edits must not starve a
         // slow decoder by invalidating each in-flight window.
         const refillInvalidated=m.op==="seek"||m.op==="bounds"||
-          m.op==="loop"||m.op==="pitch"||
+          m.op==="loop"||m.op==="pitch"||m.op==="rate-link"||
           (m.op==="speed"&&Math.sign(previousSpeed)!==Math.sign(t.state.speed));
         if(refillInvalidated)this.pendingRequest=null;
         const st=t.state;
@@ -382,7 +387,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       outputFrame:typeof currentFrame==="number"?currentFrame:null,
       outputTime:typeof currentTime==="number"?currentTime:null,
       sourceFrame,missingFramesInBlock:missingInBlock,
-      running:this.running,rawPCM:this.processingMode==="raw"});
+      running:this.running,rawPCM:this.processingMode==="raw",
+      rateLinked:this.renderer.rateLinked,directPCM:this.renderer.directPCM});
   }
   request(frame){
     if(frame===null||this.pendingRequest!==null)return;
@@ -461,6 +467,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           this.workerPitchSemitones:this.synth?.state.pitchSemitones??null,
         pitchRevision:this.synth?.state.pitchRevision??null,
         rawPCM:this.processingMode==="raw",
+        rateLinked:this.renderer.rateLinked,directPCM:this.renderer.directPCM,
         bufferedSegments:stats.renderedChunkCount,
         workerGeneration:this.processingMode==="worker"?
           this.workerGeneration:null,
