@@ -10,7 +10,7 @@
 - 通常seekとA/Bのhitを分離。現在時刻はダブルクリック／ダブルタップでその場で入力し、Enter／離脱で確定、Escapeで取消。隣の⋯または波形のEnter/Spaceから位置・区間・目印の非モーダルな画面内編集を開く。再生・波形操作を遮断しない。sample/時刻入力、1 sample調整、区間長、長さ維持移動、適用/取消を扱う。矢印・Home/Endは位置操作でありPlayを開始しない。全体波形の通常矢印は2秒、詳細波形は0.1秒（Shiftは表示範囲に応じた移動）。ドラッグ・ピンチ・長押し・取消は操作間の競合を避ける。
 - Markタップで目印を追加/削除、長押しで全削除。精密指定の目印編集で選択・位置変更・前後移動・選択位置へseek・削除・近接目印からA/B・一段Undo。衝突は拒否、新音源でUndoを破棄し、旧音源の操作を新音源へ適用しない。直接marker drag・全域snapの追加は採用していない。
 - 速度と音程の個別resetは既存context menu（速度1倍、音程0半音）。長押し早送り/巻戻しは設定速度の4倍を基準に方向指定、±8で飽和、0は保持、解放で指定速度へ復帰。設定値と一時スクラブ/シャトル速度を混同しない。
-- 歯車隣のヘッダーに単一の共通マスター音量0–100%とmuteを配置し、再生系の保護gainとは別の利用者設定。muteは設定音量を保持、解除で復元。通常PCM/Workerで実出力検証済み、旧研究BufferSource直接実測は未実施。今回の新規永続設定は音量/muteのみ（既存scrub慣性設定は保持）。音源や位置/区間/マーカーの自動再読込は採用していない。
+- 歯車隣はμchordbotのhover-volumeに従う音量アイコンのみ。マウスhoverからスライダーを展開し、タップ／クリック・キーボードでも開ける。展開は浮動表示で配置を動かさず、ドラッグ中も操作を維持する。単一の共通マスター音量0–100%とmuteを使用し、再生系の保護gainとは別の利用者設定。muteは設定音量を保持、解除で復元。通常PCM/Workerで実出力検証済み、旧研究BufferSource直接実測は未実施。今回の新規永続設定は音量/muteのみ（既存scrub慣性設定は保持）。音源や位置/区間/マーカーの自動再読込は採用していない。
 - WAV出力はHOLD。#124 U08は参照画像待ち。個別波長は任意、物理端末・聴感は機械検証と別判定（devflow #1213）。既知のprogressiveLoop missingFrames再発と未解決の音響問題は #113 / #2 が所有。#159 S1–S6の限定機械・公開受入は完了、これをDSP全品質の証明としない。
 
 受入証拠: [#159](https://github.com/kinoko34077/audio-time-frequency-lab/issues/159) / [最終CI・Pages](https://github.com/kinoko34077/audio-time-frequency-lab/actions/runs/46569832295)。現行進捗/次Actionは [#36](https://github.com/kinoko34077/audio-time-frequency-lab/issues/36) と [#113](https://github.com/kinoko34077/audio-time-frequency-lab/issues/113)。以下の日時付き旧候補・試験は当時の履歴であり再実装指示ではない。
