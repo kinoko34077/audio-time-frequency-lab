@@ -54,7 +54,8 @@ test("isolated attacks are assigned to the short WSOLA instead of duplicated lon
   // 512 is the transient offset within a 9377-frame cycle. Place the source
   // at silence and cross the onset, so a synthetic transient is unambiguous.
   const base=9377*9+190;
-  const {audio,engine}=playback(1,4096,base);
+  // Non-natural rate deliberately requires the Dual DSP, not direct PCM.
+  const {audio,engine}=playback(.9,4096,base);
   assert.ok(engine.transientCount>=1,engine);
   assert.ok(rms(audio[0])>.02);
   const {renderer,dual}=fixture(1);

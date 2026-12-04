@@ -11,7 +11,7 @@ import {attachParameterContextMenu} from "./vendor/frequency-warp-ui/parameter-c
 import {mountRangeStepButtons,incrementCanonical} from "./range-stepper.mjs";
 import {toggleSourceMarker,reconcileLoopEndpoint,shiftLoopToFrame,moveSourceMarker,adjacentSourceMarker,nearestMarkerLoop} from "./player-ab-markers.mjs";
 import {primaryModelCapability,isContinuousPCMModel} from "./model-route.mjs";
-import {SPEED_RAIL_PRESETS,validatePlaybackSpeed,validateSpeedRailRange,speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput,keyboardSourceFrame} from "./source-timeline.mjs";
+import {SPEED_RAIL_PRESETS,naturalPitchSemitones,validatePlaybackSpeed,validateSpeedRailRange,speedOnRail,formatPlaybackSpeed,shuttlePlaybackSpeed,parseSourceFrameInput,keyboardSourceFrame} from "./source-timeline.mjs";
 import {bindPressRepeat} from "./press-repeat.mjs";
 import {frequencyFromSlider,sliderFromFrequency,holdFromFrequency,drawCrusherPreview} from "./crusher-visual.mjs";
 import {drawFrequencyGraph} from "./graph.mjs";
@@ -61,7 +61,7 @@ const isPCMModel=(mode,individual=lab.individual)=>
 const initialModel=GRANULAR_EXPERIMENT||
   new URLSearchParams(location.search).get("model")==="granular"?
   "granular":"pv";
-const granular={speed:1,pitch:0,railMax:2};
+const granular={speed:1,pitch:0,railMax:2,linked:false};
 let detailWaveEditor=null,detailWaveScrubbing=false;
 // Scrub speed temporarily overrides transport; it never edits canonical speed.
 let temporaryScrubSpeed=null,scrubMotionToken=0,scrubMotionFrame=0;
@@ -128,7 +128,11 @@ function refreshOutputLevel(){
   $("#player-volume-value").textContent=volume+"%";
   const button=$("#player-mute");
   button.setAttribute("aria-pressed",String(muted));
-  button.textContent=muted?"消音中":"消音";
+  button.textContent=muted?"消音解除":"消音";
+  const toggle=$("#player-volume-toggle");
+  toggle.dataset.muted=String(muted);
+  toggle.setAttribute("aria-label","マスター音量 "+volume+"%"+(muted?"（消音中）":""));
+  toggle.title=toggle.getAttribute("aria-label");
 }
 function editOutputLevel(next){
   outputPreference=validateOutputLevel(next);
@@ -142,7 +146,40 @@ $("#player-volume").addEventListener("input",event=>{
 $("#player-mute").addEventListener("click",()=>{
   editOutputLevel({...outputPreference,muted:!outputPreference.muted});
 });
-refreshOutputLevel();
+// Same hover-reveal interaction as μchordbot, with explicit tap/keyboard
+// access and a single expanded panel; the range remains the volume owner.
+const volumeShell=$("#player-volume-control"),volumeToggle=$("#player-volume-toggle");
+let volumePinned=false,volumeHover=false;
+function syncVolumePanel(){
+  const open=volumePinned||volumeHover;
+  $("#player-volume-panel").hidden=!open;
+  volumeToggle.setAttribute("aria-expanded",String(open));
+}
+volumeShell.addEventListener("pointerenter",event=>{
+  if(event.pointerType==="mouse"){volumeHover=true;syncVolumePanel();}
+});
+volumeShell.addEventListener("pointerleave",event=>{
+  if(event.pointerType==="mouse"){volumeHover=false;syncVolumePanel();}
+});
+volumeToggle.addEventListener("click",()=>{
+  volumePinned=!volumePinned;syncVolumePanel();
+});
+document.addEventListener("pointerdown",event=>{
+  if(!volumeShell.contains(event.target)){volumePinned=false;volumeHover=false;syncVolumePanel();}
+},true);
+volumeShell.addEventListener("keydown",event=>{
+  if(event.key==="Escape"){
+    event.preventDefault();volumePinned=false;volumeHover=false;syncVolumePanel();volumeToggle.focus();
+  }
+});
+volumeShell.addEventListener("focusout",event=>{
+  if(!volumeShell.contains(event.relatedTarget)){volumePinned=false;syncVolumePanel();}
+});
+$("#player-volume").addEventListener("pointerdown",()=>{
+  // Keep the panel mounted during the entire native range drag.
+  volumePinned=true;syncVolumePanel();
+});
+syncVolumePanel();refreshOutputLevel();
 const lab={mode:initialModel,speed:1,semitones:0,fftSize:2048,shortFftSize:512,longFftSize:2048,referenceWindows:8,periodCycles:8,individual:false,processed:null,worker:null,job:0};
 function setPlayerProcessingStatus(phase,{transport,model=lab.mode,
   individual=lab.individual,speed=granular.speed,pitch=granular.pitch}={}){
@@ -153,7 +190,7 @@ function setPlayerProcessingStatus(phase,{transport,model=lab.mode,
     (currentPlayer?.paused?"paused":currentPlayer?"playing":"stopped");
   status.dataset.processingState=phase;
   status.textContent=formatPlaybackStatus({transport:resolvedTransport,
-    phase,model,individual,speed,pitch});
+    phase,model,individual,speed,pitch,rateLinked:granular.linked});
 }
 function setPlayerProcessingDetail(text){
   const detail=$("#rt-telemetry");
@@ -251,13 +288,23 @@ function refreshGranular(changedKind=null){
     $("#granular-rail-note").textContent=Math.abs(granular.speed)>granular.railMax?
       "指定速度はレール外です。直接入力した数値は保持されています。":"";
   }
-  if(changedKind===null||changedKind==="pitch"){
+  if(changedKind===null||changedKind==="pitch"||granular.linked){
     const slider=$("#granular-pitch"),input=$("#granular-pitch-value");
-    slider.value=String(granular.pitch);
-    if(document.activeElement!==input||input.readOnly)input.value=String(granular.pitch);
+    const pitch=granular.linked?naturalPitchSemitones(granular.speed):granular.pitch;
+    slider.disabled=granular.linked;input.disabled=granular.linked;
+    input.placeholder=pitch===null?"—":"";
+    slider.value=String(pitch??0);
+    if(document.activeElement!==input||input.readOnly||granular.linked)
+      input.value=pitch===null?"":String(granular.linked?Number(pitch.toFixed(6)):pitch);
     fitInlineNumber(input);
-    $("#granular-pitch-output").textContent=granular.pitch.toFixed(1)+" 半音";
+    $("#granular-pitch-output").textContent=pitch===null?"—":pitch.toFixed(1)+" 半音";
   }
+  const link=$("#granular-rate-link");
+  link.setAttribute("aria-pressed",String(granular.linked));
+  link.title=granular.linked?"速度と音程の連動を解除":"速度と音程を連動（音程補正なし）";
+  link.setAttribute("aria-label",link.title);
+  link.disabled=lab.individual&&!isPCMModel(lab.mode);
+  $("#granular-pitch-label").setAttribute("aria-disabled",String(granular.linked));
 }
 const inlineNumberMeasureContext=document.createElement("canvas").getContext("2d");
 function fitInlineNumber(input){
@@ -356,6 +403,7 @@ function waveformScrubMotion(speed,phase,sourceFrame=null){
   scrubMotionFrame=requestAnimationFrame(frame);
 }
 function editGranular(kind,raw,fromModelTab=false){
+  if(kind==="pitch"&&granular.linked)return;
   const input=$("#granular-"+kind+"-value");
   if(!String(raw).trim()){
     input.setCustomValidity("値を入力してください");input.reportValidity();return;
@@ -400,6 +448,19 @@ function editGranular(kind,raw,fromModelTab=false){
 }
 if(PLAYER_GRANULAR_AVAILABLE){
   $("#granular-optin-controls").hidden=false;
+  $("#granular-rate-link").addEventListener("click",()=>{
+    if(lab.individual&&!isPCMModel(lab.mode))return;
+    const next=!granular.linked;
+    granular.linked=next;refreshGranular();
+    const p=state.player;
+    if(!p?.rawPCM||!p.granular){setPlayerProcessingStatus("ready");return;}
+    setPlayerProcessingStatus("pending");
+    void p.pcmBridge.setRateLinked(next).catch(error=>{
+      if(state.player!==p||granular.linked!==next)return;
+      setPlayerProcessingStatus("failed");
+      message("連動設定の反映失敗: "+error.message,"error");
+    });
+  });
   if(GRANULAR_EXPERIMENT){
     controls.dry.textContent="▶ 粒状音程（実験）";
     controls.dry.title="以前の実験ルートと同一の独立音程再生。";
@@ -450,61 +511,84 @@ if(PLAYER_GRANULAR_AVAILABLE){
       }
     });
   }
-  // Only the visible rail changes; the signed canonical speed is not edited.
-  attachParameterContextMenu({doc:document,targets:[$("#granular-speed-label"),$("#granular-speed-value")],
-    suppressClickAfterHold:true,getItems:()=>[
-      ...SPEED_RAIL_PRESETS.map(range=>({
-        label:"±"+range+"倍",role:"menuitemradio",checked:granular.railMax===range,
-        onSelect:()=>{
-          granular.railMax=validateSpeedRailRange(range);refreshGranular("speed");
-        }
-      })),
-      {label:"速度を1倍に戻す",onSelect:()=>editGranular("speed","1")},
-      ...(wheelActions.speed?[{label:"桁ロール",onSelect:wheelActions.speed}]:[])
-    ]});
-  attachParameterContextMenu({doc:document,targets:[$("#granular-pitch-label"),$("#granular-pitch-value")],
-    suppressClickAfterHold:true,getItems:()=>[
-      {label:"音程を0半音に戻す",onSelect:()=>editGranular("pitch","0")},
-      ...(wheelActions.pitch?[{label:"桁ロール",onSelect:wheelActions.pitch}]:[])
-    ]});
+  // One shared gesture owner. Only the parameter-specific menu items differ.
+  const tuneMenuTargets=["speed","pitch"].flatMap(k=>[
+    $("#granular-"+k+"-label"),$("#granular-"+k+"-value")]);
+  attachParameterContextMenu({doc:document,targets:tuneMenuTargets,
+    suppressClickAfterHold:true,getItems:node=>{
+      const k=node.id.includes("-speed-")?"speed":"pitch";
+      if(k==="pitch"&&granular.linked)return [];
+      return [
+        ...(k==="speed"?SPEED_RAIL_PRESETS.map(range=>({
+          label:"±"+range+"倍",role:"menuitemradio",checked:granular.railMax===range,
+          onSelect:()=>{
+            granular.railMax=validateSpeedRailRange(range);refreshGranular("speed");
+          }
+        })):[]),
+        {label:k==="speed"?"速度を1倍に戻す":"音程を0半音に戻す",
+          onSelect:()=>editGranular(k,k==="speed"?"1":"0")},
+        ...(wheelActions[k]?[{label:"桁ロール",onSelect:wheelActions[k]}]:[])
+      ];
+    }});
   refreshGranular();
 }
 // One activation policy for normal player/model inline numeric values.
 function bindDirectActivation(node,activate,isEditing=()=>false){
-  let tap=0,down=0;
+  let first=null,pressed=null;
+  const clear=()=>{first=null;pressed=null;};
   node.addEventListener("pointerdown",event=>{
-    down=performance.now();
-    if(event.button===0&&!isEditing())event.preventDefault();
+    if(event.button!==0||isEditing()){clear();return;}
+    pressed={id:event.pointerId,x:event.clientX,y:event.clientY,at:performance.now()};
   });
-  node.addEventListener("dblclick",event=>{if(event.button===0&&!isEditing()){event.preventDefault();activate();}});
-  node.addEventListener("click",event=>{
-    if(isEditing())return;
-    if(event.pointerType==="touch"||event.sourceCapabilities?.firesTouchEvents){
-      const now=performance.now();
-      if(now-down>350){tap=0;return;}
-      if(tap&&now-tap<350){tap=0;activate();}else tap=now;
+  node.addEventListener("pointercancel",clear);
+  node.addEventListener("pointerup",event=>{
+    const p=pressed;pressed=null;
+    if(!p||p.id!==event.pointerId||isEditing()){first=null;return;}
+    const now=performance.now();
+    if(now-p.at>350||Math.hypot(event.clientX-p.x,event.clientY-p.y)>10){
+      first=null;return;
     }
+    if(first&&now-first.at<=450&&Math.hypot(event.clientX-first.x,event.clientY-first.y)<=18){
+      first=null;activate();
+    }else first={x:event.clientX,y:event.clientY,at:now};
   });
+  node.addEventListener("dblclick",event=>{
+    if(event.button===0&&!isEditing()){clear();event.preventDefault();activate();}
+  });
+  node.addEventListener("contextmenu",clear);
   node.addEventListener("keydown",event=>{
     if(!isEditing()&&(event.key==="Enter"||event.key==="F2")){
-      event.preventDefault();activate();
+      clear();event.preventDefault();activate();
     }
   });
 }
 for(const input of document.querySelectorAll(".inline-number input[type=number]")){
   input.readOnly=true;
+  let original="";
   bindDirectActivation(input,()=>{
     if(input.disabled)return;
-    input.readOnly=false;input.focus();input.select();
+    original=input.value;
+    if(document.activeElement===input)input.blur();
+    input.readOnly=false;input.focus();
+    // The input must be writable before focus (including an already focused
+    // readonly mobile field). select() is optional on numeric controls.
+    try{input.select();}catch{}
   },()=>!input.readOnly);
-  input.addEventListener("blur",()=>{input.readOnly=true;});
-  // In explicit edit mode native text selection and its menu belong to the
-  // editor, not the shared parameter menu. The normal value stays selectable
-  // only after activation. Capture before the existing menu target handlers.
+  input.addEventListener("blur",()=>{
+    if(input.readOnly)return;
+    if(!input.validity.valid||!input.value.trim()){
+      input.value=original;input.setCustomValidity("");
+    }
+    input.readOnly=true;
+    if(input.id.startsWith("granular-"))refreshGranular(input.id.includes("-speed-")?"speed":"pitch");
+  });
   for(const eventType of ["pointerdown","contextmenu"])
     input.addEventListener(eventType,event=>{if(!input.readOnly)event.stopImmediatePropagation();},true);
   input.addEventListener("keydown",event=>{
-    if(!event.defaultPrevented&&!input.readOnly&&event.key==="Enter"){event.preventDefault();input.blur();}
+    if(input.readOnly||event.defaultPrevented)return;
+    if(event.key==="Escape"){
+      event.preventDefault();input.value=original;input.setCustomValidity("");input.blur();
+    }else if(event.key==="Enter"){event.preventDefault();input.blur();}
   });
 }
 // Playback / model tab navigation owns presentation only. Existing song,
@@ -2009,6 +2093,7 @@ async function play(mode="wet",offset=null){
       // edits during addModule() must be replayed before starting playback.
       const initialSpeed=granularActive?(temporaryScrubSpeed??granular.speed):1;
       const initialPitch=granularActive?granular.pitch:0;
+      const initialLink=granularActive&&granular.linked;
       const initialLoop={...ab};
       let wasmBytes=null,rustSettings=null;
       if(granularActive&&activeSynthMode==="live"){
@@ -2020,7 +2105,7 @@ async function play(mode="wet",offset=null){
         sourceSampleRate:sourceRate,
         speed:initialSpeed,
         processingMode:granularActive?activeSynthMode:"raw",
-        pitchSemitones:initialPitch,
+        pitchSemitones:initialPitch,rateLinked:initialLink,
         wasmBytes,rustSettings,
         wsolaWindowFrames:lab.shortFftSize,
         dualShortFrames:lab.shortFftSize,
@@ -2060,20 +2145,25 @@ async function play(mode="wet",offset=null){
                   dual:"Dual",am:"AM",granular:"Granular"}[data.processingMode]||"再生")+" · 再生中");
               }
             }
-            if(data.type==="command-accepted"){
+            if(data.type==="command-accepted"&&!data.stale){
               setPlayerProcessingStatus("pending");
               setPlayerProcessingDetail("PCM命令 #"+data.requestId+
                 " · revision "+data.revision+" · 音声ブロック反映待ち");
             }else if(data.type==="render-applied"){
               status.dataset.renderRevision=String(data.revision);
-              status.dataset.renderPitch=String(data.pitchSemitones);
+              status.dataset.renderPitch=String(data.rateLinked?naturalPitchSemitones(data.speed):data.pitchSemitones);
+              status.dataset.renderRateLinked=String(data.rateLinked===true);
+              status.dataset.renderDirectPCM=String(data.directPCM===true);
               status.dataset.renderSpeed=String(data.speed);
               status.dataset.renderFrame=String(data.sourceFrame);
               status.dataset.renderRunning=String(data.running);
               status.dataset.renderLoopStart=String(data.loopStartFrame);
               status.dataset.renderLoopEnd=String(data.loopEndFrame);
               status.dataset.renderLoopEnabled=String(data.loopEnabled);
-              const matchesSelection=rendererMatchesSelection({
+              const matchesSelection=granular.linked?
+                data.rateLinked===true&&data.speed===granular.speed&&
+                data.processingMode===(mode==="player"?lab.mode:activeSynthMode):
+                data.rateLinked!==true&&rendererMatchesSelection({
                 processingMode:data.processingMode,
                 selectedMode:mode==="player"?lab.mode:activeSynthMode,
                 individual:mode==="player"&&lab.individual,speed:data.speed,
@@ -2132,6 +2222,9 @@ async function play(mode="wet",offset=null){
         if(launchEpoch!==state.transportEpoch||state.player!==player)return;
         if(!Object.is(initialPitch,granular.pitch))
           await bridge.setPitch(granular.pitch);
+        if(launchEpoch!==state.transportEpoch||state.player!==player)return;
+        if(initialLink!==granular.linked)
+          await bridge.setRateLinked(granular.linked);
         if(launchEpoch!==state.transportEpoch||state.player!==player)return;
       }
       // Sample-exact interval edits may arrive WHILE an earlier loop-config
@@ -3267,6 +3360,16 @@ async function labSettingsChanged(changedControl=null){
   // A disabled model-incompatible checkbox is not an active DSP request.
   // Retain the checkbox setting as a draft for later compatible models.
   lab.individual=nextIndividual&&!isPCMModel(nextMode,nextIndividual);
+  if(lab.individual&&granular.linked){
+    granular.linked=false;
+    const prior=state.player;
+    if(prior?.rawPCM&&prior.granular)
+      void prior.pcmBridge.setRateLinked(false).catch(error=>{
+        if(state.player===prior)message("連動解除の反映失敗: "+error.message,"error");
+      });
+    message("個別波長処理を選択したため速度・音程の連動を解除しました。","warning");
+  }
+  refreshGranular();
   $("#quality").value=lab.fftSize===1024?"eco":lab.fftSize===2048?"standard":"high";
   labInvalidate();
   labRefresh();

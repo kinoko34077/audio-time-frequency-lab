@@ -23,10 +23,15 @@
       </label>
       <strong id="audio-picker-label" aria-live="polite">音源を選ぶ</strong>
     </div>
-    <div class="player-output-level" aria-label="マスター音量">
-      <button type="button" id="player-mute" aria-label="消音" aria-pressed="false">消音</button>
-      <input type="range" id="player-volume" min="0" max="100" step="1" value="100" aria-label="マスター音量">
-      <output id="player-volume-value" for="player-volume">100%</output>
+    <div id="player-volume-control" class="player-output-level">
+      <button type="button" id="player-volume-toggle" aria-label="マスター音量" aria-expanded="false" aria-controls="player-volume-panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="volume-waves" d="M16 9.5c1.2 1.2 1.2 3.8 0 5M18.5 7c2.4 2.6 2.4 7.4 0 10"/><path class="volume-off" d="m16 9 5 6m0-6-5 6"/></svg>
+      </button>
+      <div id="player-volume-panel" class="player-volume-panel" hidden>
+        <input type="range" id="player-volume" min="0" max="100" step="1" value="100" aria-label="マスター音量">
+        <output id="player-volume-value" for="player-volume">100%</output>
+        <button type="button" id="player-mute" aria-label="消音" aria-pressed="false">消音</button>
+      </div>
     </div>
     <button id="settings-open" type="button" class="gear" aria-label="処理設定を開く" title="処理設定" aria-haspopup="dialog" aria-controls="settings-dialog">
       <span aria-hidden="true">⚙</span>
@@ -187,6 +192,9 @@
               <span class="inline-number"><input id="granular-speed-value" type="number" min="-8" max="8" step="any" value="1" inputmode="decimal" aria-label="再生速度の精密入力（倍）"><span class="player-tune-unit" aria-hidden="true">×</span></span>
               <output id="granular-speed-output" for="granular-speed" hidden>1.00×</output>
             </div>
+            <button type="button" id="granular-rate-link" aria-pressed="false" aria-label="速度と音程を連動（音程補正なし）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 .6l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.6l-3 3a5 5 0 0 0 7 7l2-2"/></svg>
+            </button>
             <div class="player-tune-control">
               <label id="granular-pitch-label" for="granular-pitch" tabindex="0" aria-haspopup="menu" title="長押し・右クリック・Shift+F10で音程を0半音に戻す">音程</label>
               <input id="granular-pitch" type="range" min="-12" max="12" step=".1" value="0" aria-label="音程の変更">

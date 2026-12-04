@@ -81,8 +81,8 @@ export function createRustTimePitch({
     const primeFrames=Math.ceil((windowFrames-hopFrames)/hopFrames)*hopFrames;
 
     function beginTransition(){fadeFrom.set(last);fadeLeft=fadeLength;}
-    function reset(){
-      beginTransition();
+    function reset({transition=true}={}){
+      if(transition)beginTransition();else fadeLeft=0;
       if(e.warp_stream_reset(stream)!==0)
         throw Error("Rust source-time stream reset failed");
       outputFrames=0;nextStart=0;pendingIndex=hopFrames;primed=false;

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createSourcePCMRenderer,chooseSourceWindowStart,SOURCE_WINDOW_FRAMES,SOURCE_WINDOW_SLOTS} from "./source-pcm-renderer.mjs";
 import {createSpectralTimePitch} from "./source-spectral.mjs";
+import {createAmTimePitch} from "./source-am.mjs";
+import {createDualTimePitch} from "./source-dual.mjs";
 
 const mk=(source,opts={})=>{
   const channels=source.map(a=>Float32Array.from(a));
@@ -1247,4 +1249,99 @@ test("spectral prefetch detects holes, reverse, freeze and wrapped context",()=>
   p.timeline.setLoopConfiguration(10000,14000,true);p.timeline.setSpeed(1);
   p.timeline.seek(13800);
   assert.equal(p.needsSourceWindow(4096,context),11000);
+});
+
+
+
+function delayedCarrierRefill(createModel,{outputSampleRate=44100,channelCount=2,
+  startOffset=4000,delay=4,blocks=56}={}){
+  const sourceFrames=1000000,sourceSampleRate=48000;
+  const boundary=317996,speed=.5;
+  const config={sourceFrames,sourceSampleRate,outputSampleRate,channelCount};
+  const p=createSourcePCMRenderer({...config,startFrame:boundary-startOffset,speed});
+  const install=start=>p.installWindow(start,Array.from({length:channelCount},
+    ()=>new Float32Array(65536).fill(.1)));
+  install(boundary-65536);
+  const model=createModel(config);
+  const output=Array.from({length:channelCount},()=>new Float32Array(128));
+  let pending=null,firstRequest=null;
+  const request=(frame,i)=>{
+    if(frame===null||pending)return;
+    firstRequest??={frame,block:i};
+    // The host returns the range after delay-1 additional render quanta.
+    pending={frame,due:i+delay};
+  };
+  for(let i=0;i<blocks;i++){
+    if(pending&&i===pending.due){
+      install(chooseSourceWindowStart(pending.frame,sourceFrames,65536,speed));
+      pending=null;
+    }
+    const missing=p.renderGranular(output,model);
+    if(missing)request(p.firstMissingFrame,i);
+    if((i+1)%8===0)request(p.needsSourceWindow(4096,model.sourceContext),i);
+  }
+  return {missing:p.statistics.missingFrames,firstRequest};
+}
+test("AM prefetch preserves the carrier analysis context across delayed PCM refill",()=>{
+  const result=delayedCarrierRefill(createAmTimePitch);
+  assert.deepEqual(result,{missing:0,firstRequest:{frame:317996,block:7}});
+});
+test("Dual prefetch preserves the long PV analysis context across delayed PCM refill",()=>{
+  for(const [shortFrames,longFrames,startOffset,blocks,outputSampleRate,delay,requestBlock] of [
+    [512,2048,4000,64,44100,4,7],
+    [512,2048,4000,64,48000,8,7],
+    [1024,8192,10000,160,44100,8,15],
+    [1024,8192,10000,160,48000,4,23]
+  ]){
+    const result=delayedCarrierRefill(config=>createDualTimePitch({...config,
+      shortFrames,longFrames}),{outputSampleRate,channelCount:1,startOffset,delay,blocks});
+    assert.deepEqual(result,{missing:0,firstRequest:{frame:317996,block:requestBlock}},
+      {shortFrames,longFrames,outputSampleRate,delay});
+  }
+});
+test("AM prefetch includes the envelope context when it exceeds the carrier halo",()=>{
+  const sourceSampleRate=192000,outputSampleRate=48000;
+  const model=createAmTimePitch({sourceSampleRate,outputSampleRate});
+  const carrier=createSpectralTimePitch({sourceSampleRate,outputSampleRate}).sourceContext;
+  const radius=Math.round(sourceSampleRate*.012);
+  assert.equal(model.sourceContext.centerAhead,carrier.centerAhead);
+  assert.ok(model.sourceContext.before>=Math.max(radius,carrier.before));
+  assert.ok(model.sourceContext.after>=Math.max(radius,carrier.after));
+});
+
+test("natural-rate direct PCM preserves stereo samples and gain without synthesis",()=>{
+  const channels=Array.from({length:2},(_,ch)=>Float32Array.from({length:8192},(_,i)=>
+    (ch===0?1:-1)*(.82+.12*Math.sin(i*.71+ch))));
+  for(const speed of [1,-1,.5,-.5,2,-2,.75,-.75]){
+    const opts={speed,startFrame:4096,loopEnabled:true};
+    const p=mk(channels,opts),reference=mk(channels,opts);
+    const pitch=12*Math.log2(Math.abs(speed));
+    const synth={state:{pitchSemitones:pitch},render(){throw Error("unnecessary synthesis");}};
+    const expected=block(reference,128,2).output;
+    const actual=[new Float32Array(128),new Float32Array(128)];
+    assert.equal(p.renderSpectral(actual,synth),0);
+    assert.deepEqual(actual,expected);
+    assert.equal(p.timeline.state.sourceFrame,reference.timeline.state.sourceFrame);
+    assert.equal(p.directPCM,true);
+  }
+});
+test("explicit rate link bypasses mismatched pitch and short loops, zero avoids DC",()=>{
+  const channels=[[.3,.9,-.8,-.5],[.2,-.8,.7,-.4]];
+  const opts={speed:-8,startFrame:2,loopStartFrame:1,loopEndFrame:3,loopEnabled:true};
+  const p=mk(channels,{...opts,rateLinked:true}),reference=mk(channels,opts);
+  let calls=0,resets=0;
+  const synth={state:{pitchSemitones:7},reset(options){assert.deepEqual(options,{transition:false});resets++;},render(out){calls++;out.forEach(c=>c.fill(.25));return {missingFrames:0,firstMissingFrame:null};}};
+  const actual=[new Float32Array(128),new Float32Array(128)];
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.deepEqual(actual,block(reference,128,2).output);
+  assert.equal(calls,0);
+  p.timeline.setSpeed(0);
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.ok(actual.every(c=>c.every(v=>v===0)));
+  assert.equal(calls,0);
+  p.setRateLinked(false);
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.equal(resets,1);assert.equal(calls,1);
+  assert.equal(p.renderGranular(actual,synth),0);
+  assert.ok(actual.every(c=>c.every(v=>v===.25)));
 });

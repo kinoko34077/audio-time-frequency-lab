@@ -159,13 +159,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           try{
             if(this.processingMode!=="live"||this.synth)
               throw Error("unexpected Rust source-time initialization");
-            this.synth=createRustTimePitch({
-              wasmBytes:m.wasmBytes,rustSettings:m.rustSettings,
-              sourceSampleRate:this.sourceSampleRate,
-              outputSampleRate:sampleRate,
-              channelCount:this.channelCount,
-              pitchSemitones:this.initialPitchSemitones
-            });
+            this.synth=this.makeSynth("live",{...m,
+              pitchSemitones:this.initialPitchSemitones});
             this.port.postMessage({type:"rust-ready"});
           }catch(error){
             this.port.postMessage({type:"rust-error",
@@ -306,6 +301,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           case "speed":
             if(this.processingMode==="worker")
               throw Error("legacy Worker speed changes must reset the Worker generation");
+            if(this.renderer.rateLinked&&(previousSpeed===0)!==(m.speed===0))
+              this.renderer.beginOutputTransition();
             t.setSpeed(m.speed);
             // Keep existing overlap grains/phase and output-time epoch. The
             // renderer joins speed updates through its active OLA windows;
@@ -313,6 +310,9 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             if(this.processingMode!=="pv"&&this.processingMode!=="spectral")
               this.synth?.beginTransition();
             break;
+          case "rate-link":
+            if(!this.synth)throw RangeError("rate link requires a continuous source PCM model");
+            this.renderer.setRateLinked(m.enabled);break;
           case "pitch":
             if(this.processingMode==="worker")
               throw Error("legacy Worker pitch changes must reset the Worker generation");
@@ -339,7 +339,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
         // on direction. Same-direction magnitude edits must not starve a
         // slow decoder by invalidating each in-flight window.
         const refillInvalidated=m.op==="seek"||m.op==="bounds"||
-          m.op==="loop"||m.op==="pitch"||
+          m.op==="loop"||m.op==="pitch"||m.op==="rate-link"||
           (m.op==="speed"&&Math.sign(previousSpeed)!==Math.sign(t.state.speed));
         if(refillInvalidated){
           this.pendingRequest=null;
@@ -364,7 +364,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       sourceSampleRate:this.sourceSampleRate,outputSampleRate:sampleRate,
       channelCount:this.channelCount,pitchSemitones:props.pitchSemitones??0
     };
-    return mode==="live"?(props.wasmModule?createRustTimePitch({...synthConfig,wasmModule:props.wasmModule,rustSettings:props.rustSettings}):null):
+    return mode==="live"?((props.wasmModule||props.wasmBytes)?createRustTimePitch({...synthConfig,wasmModule:props.wasmModule,wasmBytes:props.wasmBytes,rustSettings:props.rustSettings}):null):
       mode==="dual"?createDualTimePitch({
         ...synthConfig,shortFrames:props.dualShortFrames??512,
         longFrames:props.dualLongFrames??2048
@@ -430,7 +430,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       outputFrame:typeof currentFrame==="number"?currentFrame:null,
       outputTime:typeof currentTime==="number"?currentTime:null,
       sourceFrame,missingFramesInBlock:missingInBlock,
-      running:this.running,rawPCM:this.processingMode==="raw"});
+      running:this.running,rawPCM:this.processingMode==="raw",
+      rateLinked:this.renderer.rateLinked,directPCM:this.renderer.directPCM});
   }
   request(frame){
     if(frame===null||this.pendingRequest!==null)return;
@@ -498,11 +499,13 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       this.request(this.renderer.firstMissingFrame);
       this.lastMissing=missing;
     }
+    // Preserve the audible engine's refill priority; candidate reads are
+    // speculative until its first complete block can replace the old one.
+    if(this.blocks%8===0&&this.processingMode!=="worker")
+      this.request(this.renderer.needsSourceWindow(4096,this.synth?.sourceContext));
     if(!missing&&this.modelSwitch?.waitFrame!=null)
       this.request(this.modelSwitch.waitFrame);
     if(this.blocks%8===0){
-      if(this.processingMode!=="worker")
-        this.request(this.renderer.needsSourceWindow(4096,this.synth?.sourceContext));
       const state=this.renderer.timeline.state;
       const stats=this.renderer.statistics;
       this.port.postMessage({
@@ -524,6 +527,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           this.workerPitchSemitones:this.synth?.state.pitchSemitones??null,
         pitchRevision:this.synth?.state.pitchRevision??null,
         rawPCM:this.processingMode==="raw",
+        rateLinked:this.renderer.rateLinked,directPCM:this.renderer.directPCM,
         bufferedSegments:stats.renderedChunkCount,
         workerGeneration:this.processingMode==="worker"?
           this.workerGeneration:null,

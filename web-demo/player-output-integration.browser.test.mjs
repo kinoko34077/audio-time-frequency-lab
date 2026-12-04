@@ -237,16 +237,27 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
     await setLevel(40);await sleep(150);
     const quiet=await measureLevel();
     assert.ok(quiet>1e-4,"40% must still produce actual PCM");
-    await page.click("#player-mute");await sleep(230);
+    await page.hover("#player-volume-toggle");await page.click("#player-mute");await sleep(230);
     const silent=await measureLevel();
     assert.ok(silent<1e-6,"both direct/media actual output paths muted: "+silent);
     assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
     assert.equal(await page.$eval("#player-mute",el=>el.getAttribute("aria-pressed")),"true");
     const persisted=await page.evaluate(()=>JSON.parse(localStorage.getItem("audio-lab-output-level")));
     assert.deepEqual(persisted,{volume:40,muted:true});
+    // The open floating panel physically covers part of the tabs. Dismiss
+    // it through its actual keyboard interaction before clicking a tab;
+    // otherwise a click on the model tab can hit the panel/range instead.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(()=>document.querySelector("#player-volume-panel").hidden);
     await page.click("#main-tab-model");
+    assert.equal(await page.$eval("body",el=>el.dataset.mainTab),"model");
     assert.equal(await page.$eval("#player-mute",el=>el.getAttribute("aria-pressed")),"true");
-    await page.click("#main-tab-player");await page.click("#player-mute");await sleep(150);
+    assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
+    await page.click("#main-tab-player");
+    assert.equal(await page.$eval("body",el=>el.dataset.mainTab),"player");
+    await page.hover("#player-volume-toggle");
+    await page.waitForSelector("#player-volume-panel:not([hidden])");
+    await page.click("#player-mute");await sleep(150);
     const restored=await measureLevel();
     assert.ok(restored>1e-4,"restore must resume actual sound, not just change a label");
     assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
@@ -404,7 +415,7 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       scope:"CHROMIUM_WEB_AUDIO_OUTPUT_PCMC_SAMPLES_NOT_PHYSICAL_DAC"
     }));
     await page.click("#stop");
-    await setLevel(37);await page.click("#player-mute");
+    await setLevel(37);await page.hover("#player-volume-toggle");await page.click("#player-mute");
     await page.reload({waitUntil:"domcontentloaded"});
     await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:20000});
     const reloaded=await page.evaluate(()=>({
@@ -739,7 +750,7 @@ test("ordinary desktop playback: model changes keep continuous non-silent PCM an
     await (await page.$("#audio-file")).uploadFile(file);
     await page.waitForSelector("#play-main:not([disabled])",{timeout:15000});
     const edit=async(id,value)=>{
-      await page.click(id,{clickCount:2});await page.keyboard.down("Control");
+      await page.click(id);await page.click(id);await page.keyboard.down("Control");
       try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
       await page.keyboard.type(String(value));await page.keyboard.press("Enter");
       assert.equal(Number(await page.$eval(id,e=>e.value)),value);
@@ -756,7 +767,15 @@ test("ordinary desktop playback: model changes keep continuous non-silent PCM an
     await ready("pv");
     await page.waitForFunction(()=>window.__switchOutcome.taps.size>=2,{timeout:10000});
     await page.evaluate(source=>window.__switchOutcome.prepare(source),probeSource);
-    await sleep(400);
+    const waitAudio=seconds=>page.evaluate(async seconds=>{
+      const ctx=window.__switchOutcome.probe.context,start=ctx.currentTime,wall=performance.now();
+      while(ctx.currentTime-start<seconds){
+        if(ctx.state!=="running"||performance.now()-wall>10000)
+          throw Error("switch probe audio clock did not advance");
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+    },seconds);
+    await waitAudio(.4);
     const results=[];
     for(const mode of ["spectral","live","granular","pv"]){
       await page.click("#settings-open");
@@ -769,7 +788,7 @@ test("ordinary desktop playback: model changes keep continuous non-silent PCM an
       });
       await page.select("#lab-model",mode);
       await page.click("#settings-close");
-      await ready(mode);await sleep(500);
+      await ready(mode);await waitAudio(.5);
       const result=await page.evaluate(async({mode,before})=>{
         const a=window.__switchOutcome;
         const stats=await a.request("disarm"),sampleRate=a.probe.context.sampleRate;

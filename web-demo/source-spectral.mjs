@@ -69,8 +69,8 @@ export function createSpectralTimePitch({
   let fadeLeft=0,outputFrames=0,nextStart=-N+H,initialized=false;
   let pitch=0,ratio=1,revision=0;
   function beginTransition(){fadeFrom.set(last);fadeLeft=FADE;}
-  function reset(){
-    beginTransition();
+  function reset({transition=true}={}){
+    if(transition)beginTransition();else fadeLeft=0;
     for(const buffer of ola)buffer.fill(0);
     norm.fill(0);outputFrames=0;nextStart=-N+H;initialized=false;
   }
@@ -201,38 +201,56 @@ export function createSpectralTimePitch({
       const other=1-ref;
       outputPhase[other][k]=outputPhase[ref][k]+wrapPhase(analysisPhase[other][k]-analysisPhase[ref][k]);
     }
+    const scale=ratio*srcRatio,binsPerRadian=N/TAU;
     for(let ch=0;ch<channelCount;ch++){
-      const input=analysis[ch],dest=synth[ch];
+      const dest=synth[ch],mags=analysisMagnitude[ch];
       dest.re.fill(0);dest.im.fill(0);
       for(let k=0;k<=half;k++){
-        const mag=Math.hypot(input.re[k],input.im[k]);
+        const mag=mags[k];
         if(mag<1e-12)continue;
         const phase=outputPhase[ch][k];
-        // Pitch independent of source traversal speed: interpolate between
-        // destination FFT bins instead of repeating small waveform grains.
-        // FFT bins here were measured at sourceSampleRate, whereas
-        // synthesis FFT bins are outputSampleRate. Keep 440 Hz as 440 Hz
-        // even when a 44.1 kHz source plays through a 48 kHz device.
-        const target=k*ratio*srcRatio,j=Math.floor(target),frac=target-j;
-        // The Hann analysis window is CENTERED at N/2. At that center,
-        // adjacent FFT carriers differ by pi. Reusing an identical complex
-        // phase for destination bins j and j+1 therefore CANCELS the source
-        // partial when fractional shift approaches half a bin (comb-like
-        // frequency-dependent loss even at a tiny nonzero pitch).
-        // Compensate the source->destination integer-bin parity. The center
-        // of each synthesized partial then retains the original relative
-        // phase; the outer timeline still owns time and looping.
-        const polarity=((j-k)&1)?-1:1;
         const re=mag*Math.cos(phase),im=mag*Math.sin(phase);
-        if(j<=half){
-          const gain=polarity*(1-frac);
-          dest.re[j]+=gain*re;
-          dest.im[j]+=gain*im;
-        }
-        if(frac>0&&j+1<=half){
-          const gain=-polarity*frac;
-          dest.re[j+1]+=gain*re;
-          dest.im[j+1]+=gain*im;
+        // Translate the window's lobe by the partial's frequency shift.
+        // Scaling every bin also scales the analysis window's bandwidth,
+        // which is not a property of the pitched partial.
+        const frequency=analysisFrequency[linked[k]>=0?linked[k]:ch][k]*binsPerRadian;
+        const shifted=frequency*scale;
+        // Near DC/Nyquist the positive/negative lobes overlap or truncate.
+        // Preserve the existing edge mapping until that boundary is solved.
+        const edge=frequency<2||shifted<2||frequency>half-2||shifted>half-2;
+        const target=edge?k*scale:k+(shifted-frequency);
+        const j=Math.floor(target),x=target-j;
+        const polarity=((j-k)&1)?-1:1;
+        // Center-aligned interpolation: adjacent FFT carriers have opposite
+        // polarity at the Hann window center. Exact integer shifts need
+        // only one deposit; the cubic interpolant preserves lobe amplitude
+        // better than linear interpolation at fractional displacements.
+        if(edge||x===0){
+          if(j>=0&&j<=half){
+            const gain=polarity*(1-x);
+            dest.re[j]+=gain*re;dest.im[j]+=gain*im;
+          }
+          if(x>0&&j+1>=0&&j+1<=half){
+            const gain=-polarity*x;
+            dest.re[j+1]+=gain*re;dest.im[j+1]+=gain*im;
+          }
+        }else{
+          if(j-1>=0&&j-1<=half){
+            const gain=polarity*x*(x-1)*(x-2)/6;
+            dest.re[j-1]+=gain*re;dest.im[j-1]+=gain*im;
+          }
+          if(j>=0&&j<=half){
+            const gain=polarity*(x+1)*(x-1)*(x-2)/2;
+            dest.re[j]+=gain*re;dest.im[j]+=gain*im;
+          }
+          if(j+1>=0&&j+1<=half){
+            const gain=polarity*(x+1)*x*(x-2)/2;
+            dest.re[j+1]+=gain*re;dest.im[j+1]+=gain*im;
+          }
+          if(j+2>=0&&j+2<=half){
+            const gain=polarity*(x+1)*x*(x-1)/6;
+            dest.re[j+2]+=gain*re;dest.im[j+2]+=gain*im;
+          }
         }
       }
       for(let k=1;k<half;k++){dest.re[N-k]=dest.re[k];dest.im[N-k]=-dest.im[k];}

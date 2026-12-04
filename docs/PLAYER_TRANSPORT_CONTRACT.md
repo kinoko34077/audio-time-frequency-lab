@@ -10,7 +10,7 @@
 - 通常seekとA/Bのhitを分離。現在時刻はダブルクリック／ダブルタップでその場で入力し、Enter／離脱で確定、Escapeで取消。隣の⋯または波形のEnter/Spaceから位置・区間・目印の非モーダルな画面内編集を開く。再生・波形操作を遮断しない。sample/時刻入力、1 sample調整、区間長、長さ維持移動、適用/取消を扱う。矢印・Home/Endは位置操作でありPlayを開始しない。全体波形の通常矢印は2秒、詳細波形は0.1秒（Shiftは表示範囲に応じた移動）。ドラッグ・ピンチ・長押し・取消は操作間の競合を避ける。
 - Markタップで目印を追加/削除、長押しで全削除。精密指定の目印編集で選択・位置変更・前後移動・選択位置へseek・削除・近接目印からA/B・一段Undo。衝突は拒否、新音源でUndoを破棄し、旧音源の操作を新音源へ適用しない。直接marker drag・全域snapの追加は採用していない。
 - 速度と音程の個別resetは既存context menu（速度1倍、音程0半音）。長押し早送り/巻戻しは設定速度の4倍を基準に方向指定、±8で飽和、0は保持、解放で指定速度へ復帰。設定値と一時スクラブ/シャトル速度を混同しない。
-- 歯車隣のヘッダーに単一の共通マスター音量0–100%とmuteを配置し、再生系の保護gainとは別の利用者設定。muteは設定音量を保持、解除で復元。通常PCM/Workerで実出力検証済み、旧研究BufferSource直接実測は未実施。今回の新規永続設定は音量/muteのみ（既存scrub慣性設定は保持）。音源や位置/区間/マーカーの自動再読込は採用していない。
+- 歯車隣はμchordbotのhover-volumeに従う音量アイコンのみ。マウスhoverからスライダーを展開し、タップ／クリック・キーボードでも開ける。展開は浮動表示で配置を動かさず、ドラッグ中も操作を維持する。単一の共通マスター音量0–100%とmuteを使用し、再生系の保護gainとは別の利用者設定。muteは設定音量を保持、解除で復元。通常PCM/Workerで実出力検証済み、旧研究BufferSource直接実測は未実施。今回の新規永続設定は音量/muteのみ（既存scrub慣性設定は保持）。音源や位置/区間/マーカーの自動再読込は採用していない。
 - WAV出力はHOLD。#124 U08は参照画像待ち。個別波長は任意、物理端末・聴感は機械検証と別判定（devflow #1213）。既知のprogressiveLoop missingFrames再発と未解決の音響問題は #113 / #2 が所有。#159 S1–S6の限定機械・公開受入は完了、これをDSP全品質の証明としない。
 
 受入証拠: [#159](https://github.com/kinoko34077/audio-time-frequency-lab/issues/159) / [最終CI・Pages](https://github.com/kinoko34077/audio-time-frequency-lab/actions/runs/46569832295)。現行進捗/次Actionは [#36](https://github.com/kinoko34077/audio-time-frequency-lab/issues/36) と [#113](https://github.com/kinoko34077/audio-time-frequency-lab/issues/113)。以下の日時付き旧候補・試験は当時の履歴であり再実装指示ではない。
@@ -201,3 +201,7 @@ The existing R2 **bounded window cache, source timeline, AudioWorklet node and h
 - The host bounds rapid gesture destinations to one in-flight atomic PCM seek-window transfer and one replaceable latest target. A drag that begins during Worklet registration is reconciled to the last available source position **while still paused** before `play`; a still-moving gesture is followed afterward rather than postponing audio startup indefinitely.
 - Command ACK and `render-applied` are separate; render receipts while paused have `running=false` and must not be described as audible. The first `running=true` render following a deferred stopped drag is checked against the final decoded-rate source-frame coordinate in native Chrome, not merely against an arbitrary threshold.
 - This is a bounded functional gesture result. Natural clicks, actual recorded music/transients, subjective pitch quality, output-device latency, CPU/GC and physical touch/Safari acceptance are unverified; R2 stays the first unfinished checkpoint. Do not treat a Chromium mouse test as an iPhone test.
+
+
+### 補正不要の直接PCM・速度音程連動（#182候補）
+通常連続PCMモデルの選択状態は保持し、音程比と符号付き速度の絶対値が一致する場合（非ゼロ、従来の独立極短A/B合成境界を除く）は原PCMの位置読出しとリサンプリングを使用し、定常時の再合成を行わない。鎖ボタンで明示連動した場合は元の独立音程を保持したまま全速度範囲で直接PCM、極短A/Bも原PCM反復、0倍はDC回避のため無音。音程欄は速度から導出（12log2(abs(speed))、0では未定義）し、解除すると従前の独立音程指定に戻る。独立0倍の可聴freezeは保持。ボタンは既存ラベル間に置き行間を増やさない。任意個別波長選択時は連動解除を通知し独立処理へ戻る。本変更は連動解除の短時間遷移・音声連続性・実操作・実機/聴感を別々に検証する。リサンプリング補間による帯域変化や高速時のaliasは原理上残り得る。

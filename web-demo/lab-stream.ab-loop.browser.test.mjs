@@ -226,6 +226,8 @@ test("individual-period Worker applies and wraps edited source-frame A/B without
       },{timeout:5000});
       const audible=await levelEvidence();
       await page.$eval("#player-volume",el=>{el.value="40";el.dispatchEvent(new Event("input",{bubbles:true}));});
+      await page.hover("#player-volume-toggle");
+      await page.waitForSelector("#player-volume-panel:not([hidden])");
       await page.click("#player-mute");
       await new Promise(resolve=>setTimeout(resolve,260));
       const muted=await levelEvidence();

@@ -215,18 +215,21 @@ test("source movement + reversal preserves continuous output and explicit fade b
 });
 
 test("real PV mode peak-locks neighboring spectral bins but retains signed source-time and non-DC freeze",()=>{
-  for(const speed of [-1,0,1]){
-    const a=render(speed,0,8192,{phaseLock:true});
-    const b=render(speed,0,8192,{phaseLock:false});
+  for(const [speed,pitch] of [[-1,0],[0,0],[1,0],[-1,1]]){
+    const a=render(speed,pitch,8192,{phaseLock:true});
+    const b=render(speed,pitch,8192,{phaseLock:false});
     assert.equal(a.misses,0,{speed});
     assert.ok(Math.abs(a.end-(CENTER+8192*speed))<1,{speed,frame:a.end});
     assert.ok(rms(a.output[0].subarray(2048))>.04,{speed,
       rms:rms(a.output[0].subarray(2048))});
     assert.ok(a.output[0].every(Number.isFinite));
     const diff=rms(a.output[0].map((x,i)=>x-b.output[0][i]).subarray(1024));
-    if(speed===1)
+    if(Math.abs(speed)===1&&pitch===0){
       assert.ok(diff<1e-5,{speed,diff},
-        "1x/0 semitone must be original PCM in both models");
+        "±1x/0 semitone must be original PCM in both models");
+      for(let ch=0;ch<2;ch++)for(let i=0;i<8192;i++)
+        assert.equal(a.output[ch][i],source[ch][CENTER+i*speed]);
+    }
     else
       assert.ok(diff>1e-6,{speed,diff},
         "PV must apply real peak-phase locking when processing is requested");
@@ -668,4 +671,40 @@ test("mixed stereo partials do not accumulate relative phase during a pitched fr
     assert.ok(Math.abs(renderer.timeline.state.sourceFrame-(start+count*speed))<1);
   }
   console.log("STEREO_MIXED_PHASE_DRIFT "+JSON.stringify(evidence));
+});
+
+test("spectral pitch and device-rate conversion preserve isolated partial gain without normalizing output",()=>{
+  const sourceRate=48000,frames=65536,amplitude=.125,total=12288;
+  const conditions=[
+    [44100,0,440],[44100,3,440],[48000,3,440],
+    [48000,-6,440],[48000,12,220],[44100,12,8000],
+    [48000,0,468.75]
+  ];
+  for(const phaseLock of [false,true]){
+    for(const [outputRate,pitch,hz] of conditions){
+      const pcm=Float32Array.from({length:frames},(_,i)=>
+        amplitude*Math.sin(2*Math.PI*hz*i/sourceRate));
+      const synth=createSpectralTimePitch({sourceSampleRate:sourceRate,
+        outputSampleRate:outputRate,channelCount:1,pitchSemitones:pitch,phaseLock});
+      const out=new Float32Array(total);
+      for(let i=0;i<total;i+=128){
+        const state={sourceFrame:16000+i*.5*sourceRate/outputRate,
+          speed:.5,loopEnabled:false};
+        const result=synth.render([out.subarray(i,i+128)],state,(_,j)=>pcm[j],frames);
+        assert.equal(result.missingFrames,0);
+      }
+      let cos=0,sin=0;
+      const begin=4096,count=total-begin,targetHz=hz*2**(pitch/12);
+      for(let i=begin;i<total;i++){
+        const theta=2*Math.PI*targetHz*i/outputRate;
+        cos+=out[i]*Math.cos(theta);sin+=out[i]*Math.sin(theta);
+      }
+      const gainDb=20*Math.log10(2*Math.hypot(cos,sin)/count/amplitude);
+      // Initial engineering bound for isolated tones only: measured
+      // representative matrix after the mapping fix is -1.061..+.010 dB.
+      // This does not certify broadband music, edge bins or listening quality.
+      assert.ok(Number.isFinite(gainDb)&&Math.abs(gainDb)<=1.2,
+        JSON.stringify({phaseLock,outputRate,pitch,hz,gainDb}));
+    }
+  }
 });

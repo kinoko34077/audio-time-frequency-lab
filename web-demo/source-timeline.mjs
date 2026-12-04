@@ -55,6 +55,11 @@ export function validatePlaybackSpeed(s){
     throw RangeError("speed must be finite and within -8..8");
   return Object.is(s,-0)?0:s;
 }
+/** Natural pitch follows absolute source-rate magnitude; zero has no pitch. */
+export function naturalPitchSemitones(speed){
+  const magnitude=Math.abs(validatePlaybackSpeed(speed));
+  return magnitude===0?null:12*Math.log2(magnitude);
+}
 /** Temporary directional shuttle is four times the configured magnitude,
  * bounded by the existing renderer limit; the saved speed is unchanged. */
 export function shuttlePlaybackSpeed(configuredSpeed,direction){
