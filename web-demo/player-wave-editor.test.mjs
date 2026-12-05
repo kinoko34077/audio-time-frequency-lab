@@ -894,3 +894,71 @@ test("temporary overview smooths measured bin steps and disappears when detail i
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
     else delete globalThis.devicePixelRatio;}
 });
+
+test("late adjacent overview arrival repaints its interpolated neighbor",async()=>{
+  let release;const gate=new Promise(resolve=>{release=resolve;});
+  const reads=[];let activeReads=0;
+  const peaks=Array.from({length:96},()=>[-.2,.2]);peaks[48]=null;
+  const source={sourceFrames:48000*60,maxReadFrames:32768,overviewPeaks:peaks,
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){activeReads++;reads.push({startFrame,count});
+      try{await gate;return {startFrame,channels:[new Float32Array(count).fill(.1)]};}
+      finally{activeReads--;}}
+  };
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,30);
+    // Source frame 1,440,000 is bin 48 at x=160. The left half of the
+    // interpolation lies in bin 47 and must be repainted when 48 arrives.
+    const height=x=>rig.waveSegments.filter(s=>s.x===x).at(-1);
+    const before=height(157);assert.ok(before);
+    assert.equal(height(165),undefined,"no invented peak inside an unread bin");
+    peaks[48]=[-.8,.8];rig.editor.refreshOverview(1440000,1470000,48);
+    const after=height(157);
+    assert.ok(after.y2-after.y1>before.y2-before.y1+8,"neighbor preview must refresh");
+    assert.ok(height(165));
+  }finally{release();rig?.editor.setSource(null,48000);
+    await waitForReadQuiet(source,reads);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
+});
+
+test("temporary detail boundary feathers only the pending side",async()=>{
+  let release;const gate=new Promise(resolve=>{release=resolve;});
+  const reads=[];let activeReads=0,firstRange;
+  const source={sourceFrames:48000*60,maxReadFrames:32768,
+    overviewPeaks:Array.from({length:96},()=>[-.6,.6]),
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){
+      activeReads++;reads.push({startFrame,count});
+      try{
+        if(!firstRange)firstRange={startFrame,count};else await gate;
+        return {startFrame,channels:[new Float32Array(count).fill(.1)]};
+      }finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,30);
+    for(let i=0;i<100&&reads.length<2;i++)await new Promise(r=>setTimeout(r,1));
+    assert.ok(reads.length>=2);
+    rig.editor.refresh();
+    const segments=rig.waveSegments;
+    const height=x=>{const s=segments.filter(s=>s.x===x).at(-1);assert.ok(s);return s.y2-s.y1;};
+    const start=30*48000-rig.editor.spanFrames/2;
+    const spp=rig.editor.spanFrames/320;
+    const edge=Math.floor((firstRange.startFrame-start)/spp);
+    assert.ok(edge>6&&edge<310);
+    assert.ok(height(edge-6)>50,"far preview retains the measured amplitude");
+    assert.ok(height(edge-1)<height(edge-4),"only pending side tapers toward detail");
+    assert.ok(Math.abs(height(edge+2)-1)<.01,"exact side remains unfiltered");
+    release();await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
+    assert.ok(rig.waveSegments.every(s=>Math.abs(s.y2-s.y1-1)<.01));
+  }finally{release();rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
+});

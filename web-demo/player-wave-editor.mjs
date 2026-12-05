@@ -879,8 +879,13 @@ export function createPlayerWaveEditor({
     // invalidate already complete detailed PCM when overview data arrives.
     if(source&&detailBlockFrames>0&&Number.isFinite(startFrame)&&
        Number.isFinite(endFrame)&&endFrame>startFrame){
-      const visibleStart=Math.max(startFrame,center()-spanFrames/2,0);
-      const visibleEnd=Math.min(endFrame,center()+spanFrames/2,frames);
+      // Pending interpolation reads adjacent overview bin centers. Invalidate
+      // their affected half-bin tails too, but never redraw complete detail.
+      const halo=!detailUsesOverview&&previewAllowed()&&source.overviewPeaks?.length&&
+        frames/source.overviewPeaks.length>detailBlockFrames?
+        frames/source.overviewPeaks.length/2:0;
+      const visibleStart=Math.max(startFrame-halo,center()-spanFrames/2,0);
+      const visibleEnd=Math.min(endFrame+halo,center()+spanFrames/2,frames);
       if(visibleEnd<=visibleStart)return;
       const first=Math.floor(visibleStart/detailBlockFrames);
       const afterLast=Math.ceil(visibleEnd/detailBlockFrames);
