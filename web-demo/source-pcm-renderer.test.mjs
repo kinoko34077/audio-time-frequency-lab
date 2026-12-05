@@ -4,6 +4,7 @@ import {createSourcePCMRenderer,chooseSourceWindowStart,SOURCE_WINDOW_FRAMES,SOU
 import {createSpectralTimePitch} from "./source-spectral.mjs";
 import {createAmTimePitch} from "./source-am.mjs";
 import {createDualTimePitch} from "./source-dual.mjs";
+import {createGranularTimePitch,createWsolaTimePitch} from "./source-granular.mjs";
 
 const mk=(source,opts={})=>{
   const channels=source.map(a=>Float32Array.from(a));
@@ -1254,14 +1255,16 @@ test("spectral prefetch detects holes, reverse, freeze and wrapped context",()=>
 
 
 function delayedCarrierRefill(createModel,{outputSampleRate=44100,channelCount=2,
-  startOffset=4000,delay=4,blocks=56}={}){
+  startOffset=4000,delay=4,blocks=56,speed=.5,toneHz=0}={}){
   const sourceFrames=1000000,sourceSampleRate=48000;
-  const boundary=317996,speed=.5;
+  const boundary=317996;
   const config={sourceFrames,sourceSampleRate,outputSampleRate,channelCount};
-  const p=createSourcePCMRenderer({...config,startFrame:boundary-startOffset,speed});
+  const p=createSourcePCMRenderer({...config,
+    startFrame:boundary+(speed<0?startOffset:-startOffset),speed});
   const install=start=>p.installWindow(start,Array.from({length:channelCount},
-    ()=>new Float32Array(65536).fill(.1)));
-  install(boundary-65536);
+    ()=>Float32Array.from({length:65536},(_,i)=>toneHz?
+      .1*Math.sin(2*Math.PI*toneHz*(i+start)/sourceSampleRate):.1)));
+  install(speed<0?boundary:boundary-65536);
   const model=createModel(config);
   const output=Array.from({length:channelCount},()=>new Float32Array(128));
   let pending=null,firstRequest=null;
@@ -1297,6 +1300,22 @@ test("Dual prefetch preserves the long PV analysis context across delayed PCM re
       shortFrames,longFrames}),{outputSampleRate,channelCount:1,startOffset,delay,blocks});
     assert.deepEqual(result,{missing:0,firstRequest:{frame:317996,block:requestBlock}},
       {shortFrames,longFrames,outputSampleRate,delay});
+  }
+});
+test("Granular and WSOLA prefetch grain and alignment context at slow signed rates",()=>{
+  for(const [name,create,pitch,startOffset,outputSampleRate,grainFrames] of [
+    ["granular",createGranularTimePitch,12,3000,44100,0],
+    ["granular",createGranularTimePitch,0,1900,44100,0],
+    ["wsola",createWsolaTimePitch,0,1900,44100,0],
+    ["wsola wide",createWsolaTimePitch,12,3000,48000,2048]
+  ])for(const speed of [.1,-.1]){
+    const result=delayedCarrierRefill(config=>create({...config,pitchSemitones:pitch,
+      ...(grainFrames?{grainFrames,hopFrames:grainFrames/4}:{})}),{
+      outputSampleRate,channelCount:1,startOffset,delay:8,blocks:128,speed,toneHz:440});
+    assert.equal(result.missing,0,{name,pitch,speed,result});
+    assert.equal(result.firstRequest?.frame,speed<0?317995:317996,
+      "request first uncovered PCM, not a later source cursor");
+    assert.equal(result.firstRequest?.block,7);
   }
 });
 test("AM prefetch includes the envelope context when it exceeds the carrier halo",()=>{
