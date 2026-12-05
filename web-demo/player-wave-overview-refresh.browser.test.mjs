@@ -294,7 +294,16 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
         const deadline=performance.now()+5000;
         while(wrap.dataset.waveformAvailability!=="ready"&&performance.now()<deadline)
           await new Promise(resolve=>requestAnimationFrame(resolve));
-        return {initial,moved,ready:measure()};
+        const ready=measure();
+        const image=()=>canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+        const incremental=image();
+        editor.refresh(true);
+        const full=image();
+        let differentPixels=0;
+        for(let i=0;i<full.length;i+=4)
+          if(incremental[i]!==full[i]||incremental[i+1]!==full[i+1]||
+             incremental[i+2]!==full[i+2]||incremental[i+3]!==full[i+3])differentPixels++;
+        return {initial,moved,ready,differentPixels};
       }finally{release();editor.setSource(null,48000);wrap.remove();}
     });
     assert.equal(preview.initial.availability,"loading");
@@ -307,6 +316,8 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
       "the shifted raster must not retain ANY stale coarse columns: "+JSON.stringify(preview));
     assert.ok(preview.ready.exactColumns>=.95*(preview.ready.width-8),
       "arriving exact peaks replace the preview at the same source time: "+JSON.stringify(preview));
+    assert.equal(preview.differentPixels,0,
+      "incremental precise raster must match full redraw, including clipped edges: "+JSON.stringify(preview));
     console.log("WAVE_TEMPORARY_PREVIEW",JSON.stringify(preview));
   }finally{
     await cleanupTestProcesses(browser,[server],"waveform overview browser server");

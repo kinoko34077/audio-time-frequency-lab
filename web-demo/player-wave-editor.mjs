@@ -625,7 +625,10 @@ export function createPlayerWaveEditor({
       if(missingStart!==null)drawWaveformUnavailableBand(context,missingStart,x,height,ratio);
       missingStart=null;
     };
-    for(let x=fromX;x<toX;x++){
+    // Stroke coverage extends half a line width across the clip. Compute
+    // adjacent columns under the same clip so partial and full paints agree.
+    const drawFrom=Math.max(0,fromX-1),drawTo=Math.min(width,toX+1);
+    for(let x=drawFrom;x<drawTo;x++){
       const pixelStart=start+x*samplesPerPixel;
       const pixelEnd=start+(x+1)*samplesPerPixel;
       // Time outside the source has no signal. Keeping this region transparent
@@ -644,7 +647,7 @@ export function createPlayerWaveEditor({
       context.moveTo(x,Math.min(y1,y2));
       context.lineTo(x,Math.max(y1+ratio,y2+ratio));
     }
-    closeMissing(toX);
+    closeMissing(drawTo);
     context.stroke();context.restore();
   }
   function updateSignalBuffer(buffers,c,width,height,ratio,baseChanged,positionChanged){
