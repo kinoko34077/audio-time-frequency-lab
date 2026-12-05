@@ -349,6 +349,8 @@ function setTemporaryScrubSpeed(value,_force=false,frame=null){
 }
 function waveformScrubMotion(speed,phase,sourceFrame=null){
   if(phase==="cancel"){cancelTemporaryScrub();return;}
+  // A late gesture/idle callback must not reinstate an override once hidden.
+  if(document.hidden)return;
   if(phase==="hold"||phase==="move"){
     // A fresh drag replaces any previous inertia without changing settings.
     if(scrubMotionFrame){
@@ -382,6 +384,12 @@ function waveformScrubMotion(speed,phase,sourceFrame=null){
   };
   scrubMotionFrame=requestAnimationFrame(frame);
 }
+document.addEventListener("visibilitychange",()=>{
+  // The display RAF may stop in the background while the audio Worklet
+  // continues. End only the temporary override, not the transport.
+  if(document.hidden&&(scrubMotionFrame||temporaryScrubSpeed!==null))
+    cancelTemporaryScrub();
+});
 function editGranular(kind,raw,fromModelTab=false){
   if(kind==="pitch"&&granular.linked)return;
   const input=$("#granular-"+kind+"-value");

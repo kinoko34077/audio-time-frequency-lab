@@ -292,6 +292,51 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
     assert.equal(await page.$eval("#granular-optin-status",
       element=>element.dataset.renderSpeed),"1",
       "a skip during scrub return restores the saved playback rate");
+    // Browser visibility is a real tab transition, not a synthetic event.
+    // Audio must return to the saved speed even when display RAF stops.
+    const backgroundTab=await browser.newPage();
+    try{
+      await backgroundTab.goto("about:blank");
+      await page.bringToFront();
+      await page.evaluate(()=>{
+        window.__backgroundScrubProgress=[];
+        const port=window.__loopTestPort;
+        port.addEventListener("message",event=>{
+          const data=event.data;
+          if(data?.type==="progress"&&document.hidden)
+            window.__backgroundScrubProgress.push({speed:data.speed,frame:data.sourceFrame,
+              missing:data.missingFrames});
+        });
+        port.start();
+      });
+      const rect=await page.$eval("#wave-detail",el=>{
+        const r=el.getBoundingClientRect();return {x:r.x+r.width*.6,y:r.y+r.height*.65};
+      });
+      await page.mouse.move(rect.x,rect.y);await page.mouse.down();
+      await page.mouse.move(rect.x-32,rect.y,{steps:4});
+      await page.waitForFunction(()=>Number(document.querySelector(
+        "#granular-optin-status")?.dataset.renderSpeed)===0,{timeout:3000});
+      await page.mouse.up();
+      await backgroundTab.bringToFront();
+      await page.waitForFunction(()=>document.hidden&&
+        window.__backgroundScrubProgress.some(p=>p.speed===1),
+        {polling:50,timeout:5000});
+      const evidence=await page.evaluate(()=>{
+        const progress=window.__backgroundScrubProgress;
+        const first=progress.findIndex(p=>p.speed===1);
+        return {hidden:document.hidden,first:progress[first],last:progress.at(-1),
+          canonical:document.querySelector("#granular-speed-value").dataset.canonicalValue,
+          running:document.querySelector("#granular-optin-status").dataset.renderRunning,
+          starts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts)};
+      });
+      assert.equal(evidence.hidden,true);
+      assert.equal(evidence.first.speed,1);assert.equal(evidence.last.speed,1);
+      assert.equal(evidence.canonical,"1");assert.equal(evidence.running,"true");
+      assert.equal(evidence.starts,starts);
+      console.log("BACKGROUND_SCRUB_RESTORE",JSON.stringify(evidence));
+    }finally{
+      await page.bringToFront();await backgroundTab.close();
+    }
     // U2: audit the actual visible canvas during 28 browser animation frames.
     // Resizing either backing dimension on each moving frame discards pixels
     // and creates a paint hitch even when the audio Worklet is continuous.
