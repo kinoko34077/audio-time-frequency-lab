@@ -158,8 +158,8 @@ test('full Chrome: inherited Rust AudioWorklet live independent speed/pitch UI',
     const r=main.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
     return {visible:main.getClientRects().length>0,hit:hit===main||main.contains(hit),
       model:document.querySelector('#lab-model').value,
-      speed:document.querySelector('#granular-speed-value').value,
-      pitch:document.querySelector('#granular-pitch-value').value};
+      speed:document.querySelector('#granular-speed-value').dataset.canonicalValue,
+      pitch:document.querySelector('#granular-pitch-value').dataset.canonicalValue};
   });
   assert.equal(stateBefore.visible&&stateBefore.hit,true,
     'shared main Play must be hit-testable on the model tab: '+JSON.stringify(stateBefore));
@@ -187,15 +187,15 @@ test('full Chrome: inherited Rust AudioWorklet live independent speed/pitch UI',
     ?.dataset.processingState==='applied'&&
     document.querySelector('#granular-optin-status')?.dataset.renderRunning==='true',
     {timeout:10000});
-  assert.equal(await page.$eval('#granular-speed-value',e=>e.value),'1.5');
-  assert.equal(await page.$eval('#granular-pitch-value',e=>e.value),'12');
+  assert.equal(await page.$eval('#granular-speed-value',e=>e.dataset.canonicalValue),'1.5');
+  assert.equal(await page.$eval('#granular-pitch-value',e=>e.dataset.canonicalValue),'12');
   const processingState=await page.$eval('#granular-optin-status',element=>({
     text:element.textContent,state:element.dataset.processingState,
     hidden:element.hidden,
     height:element.getBoundingClientRect().height,
     lineHeight:Number.parseFloat(getComputedStyle(element).lineHeight)}));
   assert.equal(processingState.text,
-    '再生中・反映済み・Rust/WASM\n+1.500×・+12.000半音');
+    '再生中・反映済み・Rust/WASM\n+1.50×・+12.00半音');
   assert.equal(processingState.state,'applied');
   assert.equal(processingState.hidden,true,
     'internal processing detail is retained for diagnostics, not exposed in the player');
@@ -248,18 +248,18 @@ test('full Chrome: inherited Rust AudioWorklet live independent speed/pitch UI',
    },speed);
    await page.waitForFunction(({speed,previous})=>{
     const status=document.querySelector('#granular-optin-status');
-    return Number(document.querySelector('#granular-speed-value')?.value)===speed&&
+    return Number(document.querySelector('#granular-speed-value')?.dataset.canonicalValue)===speed&&
       status?.dataset.processingState==='applied'&&
       status?.dataset.renderRunning==='true'&&
       Number(status?.dataset.renderSpeed)===speed&&
       Number(status?.dataset.renderRevision)>previous;
    },{timeout:10000},{speed,previous});
    const statusText=await page.$eval('#granular-optin-status',e=>e.textContent);
-   const visibleSpeed=speed===0?'0.000':(speed<0?'−':'+')+
-    Math.abs(speed).toFixed(3);
-   const selectedPitch=Number(await page.$eval('#granular-pitch-value',e=>e.value));
-   const visiblePitch=selectedPitch===0?'0.000':
-    (selectedPitch<0?'−':'+')+Math.abs(selectedPitch).toFixed(3);
+   const visibleSpeed=speed===0?'0.00':(speed<0?'−':'+')+
+    Math.abs(speed).toFixed(2);
+   const selectedPitch=Number(await page.$eval('#granular-pitch-value',e=>e.dataset.canonicalValue));
+   const visiblePitch=selectedPitch===0?'0.00':
+    (selectedPitch<0?'−':'+')+Math.abs(selectedPitch).toFixed(2);
    assert.ok(statusText.includes(`\n${visibleSpeed}×・${visiblePitch}半音`),
     'processing state must retain the selected signed speed and pitch: '+statusText);
    const statusHeight=await page.$eval('#granular-optin-status',e=>e.getBoundingClientRect().height);
@@ -339,7 +339,7 @@ test('full Chrome: inherited Rust AudioWorklet live independent speed/pitch UI',
   });
   await page.waitForFunction(()=>{
    const status=document.querySelector('#granular-optin-status');
-   return document.querySelector('#granular-pitch-value')?.value==='-3.25'&&
+   return document.querySelector('#granular-pitch-value')?.dataset.canonicalValue==='-3.25'&&
     status?.dataset.renderPitch==='-3.25'&&
     status?.dataset.renderRunning==='true';
   },{timeout:10000});
@@ -389,7 +389,7 @@ test('full Chrome: inherited Rust AudioWorklet live independent speed/pitch UI',
   await page.mouse.up();
   // Cross the configured B endpoint on the live Rust route and observe the
   // Worklet cursor wrap back into A without output-frame loss.
-  assert.equal(await page.$eval('#granular-speed-value',e=>e.value),'0');
+  assert.equal(await page.$eval('#granular-speed-value',e=>e.dataset.canonicalValue),'0');
   const loopTarget=loopFrames-4000;
   const loopSeekX=wave.left+loopTarget/totalFrames*wave.width;
   await page.evaluate(()=>{
@@ -410,7 +410,7 @@ test('full Chrome: inherited Rust AudioWorklet live independent speed/pitch UI',
    const failedSeek=await page.evaluate(({target,x,y})=>({target,
     frame:Number(document.querySelector('#granular-optin-status')?.dataset.renderFrame),
     status:document.querySelector('#granular-optin-status')?.textContent,
-    speed:document.querySelector('#granular-speed-value')?.value,
+    speed:document.querySelector('#granular-speed-value')?.dataset.canonicalValue,
     mainTab:document.body.dataset.mainTab,
     waveHit:(()=>{const e=document.elementFromPoint(x,y);return e&&{
      id:e.id,tag:e.tagName,className:String(e.className),
