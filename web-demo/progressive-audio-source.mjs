@@ -54,6 +54,9 @@ export function copyAudioSamplesIntoRange(samples,{sourceStartTime,
 
 async function collectWindow({sink,sourceStartTime,sampleRate,startFrame,
   channels,signal}){
+  // Preemption can abort a cache entry before its decode microtask starts.
+  // Reject the caller before creating an iterator or a second rejected promise.
+  if(signal?.aborted)throw new DOMException('PCM window decode aborted','AbortError');
   const startTime=sourceStartTime+startFrame/sampleRate;
   const endTime=startTime+channels[0].length/sampleRate;
   const samples=sink.samples(startTime,endTime)[Symbol.asyncIterator]();
@@ -61,8 +64,7 @@ async function collectWindow({sink,sourceStartTime,sampleRate,startFrame,
   let abortHandler;
   const aborted=new Promise((_,reject)=>{
     abortHandler=()=>reject(new DOMException('PCM window decode aborted','AbortError'));
-    if(signal?.aborted)abortHandler();
-    else signal?.addEventListener('abort',abortHandler,{once:true});
+    signal?.addEventListener('abort',abortHandler,{once:true});
   });
   let pendingNext=null;
   try{
