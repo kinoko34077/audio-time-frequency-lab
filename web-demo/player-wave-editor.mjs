@@ -872,9 +872,10 @@ export function createPlayerWaveEditor({
     if(wrap.dataset.waveformMode!==mode)wrap.dataset.waveformMode=mode;
     const channelMode=(source?.channelCount??channels?.length??1)>1?"stereo":"mono";
     if(wrap.dataset.waveformChannels!==channelMode)wrap.dataset.waveformChannels=channelMode;
-    zoomLabel.textContent=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":
+    const zoomText=spanFrames/rate>=1?(spanFrames/rate).toFixed(1)+"秒":
       spanFrames/rate>=.001?"ms "+Math.round(spanFrames/rate*1000):
       Number(spanFrames.toFixed(2))+" smp";
+    if(zoomLabel.textContent!==zoomText)zoomLabel.textContent=zoomText;
     canvas.setAttribute("aria-valuemax",String(Math.max(0,frames-1)));
     canvas.setAttribute("aria-valuenow",String(c));
     canvas.setAttribute("aria-valuetext",formatSourceTime(c/rate,2));
