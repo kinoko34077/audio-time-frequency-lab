@@ -23,6 +23,7 @@ import {canExportChannels} from "./export-policy.mjs";
 import {mapAtFrequency} from "./harmonics.mjs";
 import {harmonicParameters,setFundamentalFromPivot,attachHarmonicPanel,renderHarmonicPanel,resolvedCarrierHz,resetHarmonicControls} from "./harmonics-panel.mjs";
 import {defineParameter} from "./parameter-binding.mjs";
+import {formatFixedDecimal} from "./parameter-units.mjs";
 import {mountFrequencyUnitField,mountParameterUnitField} from "./frequency-unit-field.mjs";
 import {reconcileFrequencyBounds} from "./frequency-bounds.mjs";
 import {prepareStreamSettings} from "./stream-parameter-contract.mjs";
@@ -146,40 +147,42 @@ $("#player-volume").addEventListener("input",event=>{
 $("#player-mute").addEventListener("click",()=>{
   editOutputLevel({...outputPreference,muted:!outputPreference.muted});
 });
-// Same hover-reveal interaction as μchordbot, with explicit tap/keyboard
-// access and a single expanded panel; the range remains the volume owner.
+// μchordbot hover/focus reveal: the existing panel visibility is the only
+// state. Native range input and outputPreference still own volume/mute.
 const volumeShell=$("#player-volume-control"),volumeToggle=$("#player-volume-toggle");
-let volumePinned=false,volumeHover=false;
-function syncVolumePanel(){
-  const open=volumePinned||volumeHover;
-  $("#player-volume-panel").hidden=!open;
+const volumePanel=$("#player-volume-panel"),volumeRange=$("#player-volume");
+function setVolumePanel(open){
+  volumePanel.hidden=!open;
   volumeToggle.setAttribute("aria-expanded",String(open));
 }
 volumeShell.addEventListener("pointerenter",event=>{
-  if(event.pointerType==="mouse"){volumeHover=true;syncVolumePanel();}
+  if(event.pointerType==="mouse")setVolumePanel(true);
 });
 volumeShell.addEventListener("pointerleave",event=>{
-  if(event.pointerType==="mouse"){volumeHover=false;syncVolumePanel();}
+  if(event.pointerType==="mouse"&&!volumeShell.contains(document.activeElement))
+    setVolumePanel(false);
+});
+volumeShell.addEventListener("focusin",()=>setVolumePanel(true));
+volumeShell.addEventListener("focusout",event=>{
+  if(!volumeShell.contains(event.relatedTarget)&&!volumeShell.matches(":hover"))
+    setVolumePanel(false);
 });
 volumeToggle.addEventListener("click",()=>{
-  volumePinned=!volumePinned;syncVolumePanel();
+  volumeToggle.focus({preventScroll:true});setVolumePanel(true);
 });
 document.addEventListener("pointerdown",event=>{
-  if(!volumeShell.contains(event.target)){volumePinned=false;volumeHover=false;syncVolumePanel();}
+  if(!volumeShell.contains(event.target)){
+    if(volumeShell.contains(document.activeElement))document.activeElement.blur();
+    setVolumePanel(false);
+  }
 },true);
 volumeShell.addEventListener("keydown",event=>{
   if(event.key==="Escape"){
-    event.preventDefault();volumePinned=false;volumeHover=false;syncVolumePanel();volumeToggle.focus();
+    event.preventDefault();volumeToggle.focus({preventScroll:true});setVolumePanel(false);
   }
 });
-volumeShell.addEventListener("focusout",event=>{
-  if(!volumeShell.contains(event.relatedTarget)){volumePinned=false;syncVolumePanel();}
-});
-$("#player-volume").addEventListener("pointerdown",()=>{
-  // Keep the panel mounted during the entire native range drag.
-  volumePinned=true;syncVolumePanel();
-});
-syncVolumePanel();refreshOutputLevel();
+volumeRange.addEventListener("pointerdown",()=>volumeRange.focus({preventScroll:true}));
+setVolumePanel(false);refreshOutputLevel();
 const lab={mode:initialModel,speed:1,semitones:0,fftSize:2048,shortFftSize:512,longFftSize:2048,referenceWindows:8,periodCycles:8,individual:false,processed:null,worker:null,job:0};
 function setPlayerProcessingStatus(phase,{transport,model=lab.mode,
   individual=lab.individual,speed=granular.speed,pitch=granular.pitch}={}){
@@ -231,9 +234,9 @@ const scaleFromHz=hz=>{
 const hzText=hz=>hz>=1000?(hz/1000).toFixed(hz>=10000?1:2)+" kHz":hz<20?Number(hz.toFixed(3))+" Hz":Math.round(hz)+" Hz";
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const round3=value=>Math.round((value+Number.EPSILON)*1000)/1000;
-const concise3=value=>Number.isFinite(value)?Number(value.toFixed(3)).toString():"—";
+const concise3=value=>Number.isFinite(value)?String(Number(formatFixedDecimal(value,3))):"—";
 const displayDigits=()=>Number($("#decimal-digits")?.value||3);
-const displayNumber=value=>Number(value.toFixed(displayDigits())).toString();
+const displayNumber=value=>String(Number(formatFixedDecimal(value,displayDigits())));
 const scalar=(name,fallback)=>name==="low"&&lowUnitControl?lowUnitControl.value:
   name==="high"&&highUnitControl?highUnitControl.value:
   name==="axis-pivot"&&pivotUnitControl?pivotUnitControl.value:
@@ -248,7 +251,7 @@ function refreshAxisShiftView(p,force=false){
   const toView=u=>axisShiftView(u,unit,p.curvature,ref);
   const min=toView(-2),max=toView(2);
   field.min=String(min);field.max=String(max);field.step=unit==="coordinate"?"0.001":"any";
-  if(force||document.activeElement!==field)field.value=String(Number(toView(p.axisShift).toFixed(displayDigits())));
+  if(force||document.activeElement!==field)field.value=displayNumber(toView(p.axisShift));
   field.setAttribute("aria-label","移動量 "+unit+"（内部座標u="+concise3(p.axisShift)+"）");
 }
 function showNumber(id,value){
@@ -276,9 +279,7 @@ function refreshGranular(changedKind=null){
     slider.min=String(-granular.railMax);slider.max=String(granular.railMax);
     slider.value=String(speedOnRail(granular.speed,granular.railMax));
     slider.setAttribute("aria-valuetext",formatPlaybackSpeed(granular.speed)+"倍");
-    if(document.activeElement!==input||input.readOnly)
-      input.value=formatPlaybackSpeed(granular.speed,{editing:true});
-    fitInlineNumber(input);
+    syncInlineNumber(input,granular.speed);
     $("#granular-speed-output").textContent=formatPlaybackSpeed(granular.speed)+"×";
     const rangeHint="速度レールの範囲：±"+granular.railMax+"倍。右クリック・長押し・Shift+F10で切替";
     const speedMenuHint=rangeHint+"。長押し・右クリック・Shift+F10で範囲設定／速度を1倍に戻す";
@@ -294,10 +295,8 @@ function refreshGranular(changedKind=null){
     slider.disabled=granular.linked;input.disabled=granular.linked;
     input.placeholder=pitch===null?"—":"";
     slider.value=String(pitch??0);
-    if(document.activeElement!==input||input.readOnly||granular.linked)
-      input.value=pitch===null?"":String(granular.linked?Number(pitch.toFixed(6)):pitch);
-    fitInlineNumber(input);
-    $("#granular-pitch-output").textContent=pitch===null?"—":pitch.toFixed(1)+" 半音";
+    syncInlineNumber(input,pitch);
+    $("#granular-pitch-output").textContent=pitch===null?"—":formatFixedDecimal(pitch)+" 半音";
   }
   const link=$("#granular-rate-link");
   link.setAttribute("aria-pressed",String(granular.linked));
@@ -305,25 +304,6 @@ function refreshGranular(changedKind=null){
   link.setAttribute("aria-label",link.title);
   link.disabled=lab.individual&&!isPCMModel(lab.mode);
   $("#granular-pitch-label").setAttribute("aria-disabled",String(granular.linked));
-}
-const inlineNumberMeasureContext=document.createElement("canvas").getContext("2d");
-function fitInlineNumber(input){
-  const text=input.value||input.placeholder||"0";
-  const style=getComputedStyle(input);
-  let width=Math.max(2.2,Math.min(12,Array.from(text).length+.45))+"ch";
-  if(inlineNumberMeasureContext){
-    inlineNumberMeasureContext.font=style.font;
-    const textWidth=inlineNumberMeasureContext.measureText(text).width;
-    const borderAndPadding=style.boxSizing==="border-box"?
-      ["paddingLeft","paddingRight","borderLeftWidth","borderRightWidth"]
-        .reduce((sum,key)=>sum+(Number.parseFloat(style[key])||0),0):0;
-    // Keep CSS length units such as `12ch` in CSS. parseFloat() would read
-    // that as 12px and clamp a longer value to a width that clips its text.
-    // Leave min/max-width to the browser and add a small glyph safety margin.
-    const measuredWidth=textWidth+borderAndPadding+2;
-    width=measuredWidth+"px";
-  }
-  input.style.width=width;
 }
 // All waveform-scrub commands share one queue: an old seek must NEVER apply
 // after the gesture's newest speed or after its kinetic release.
@@ -485,13 +465,12 @@ if(PLAYER_GRANULAR_AVAILABLE){
     mountRangeStepButtons(slider,{onStep:direction=>{
       // Fine steps operate on the accepted precise value, not the clamped
       // rail proxy. The visible range is presentation-only (U05).
-      if(document.activeElement===input)input.blur();
+      finishInlineNumber(input,false);
       const before=granular[k],limit=k==="speed"?8:12;
       const next=incrementCanonical(before,Number(slider.step),direction,-limit,limit);
       if(Object.is(before,next))return false;
       editGranular(k,String(next));return true;
     }});
-    input.addEventListener("input",()=>{input.setCustomValidity("");fitInlineNumber(input);});
     input.addEventListener("change",()=>editGranular(k,input.value));
     if(document.body.dataset.legacyTools==="1")continue;
     input.setAttribute("aria-haspopup","dialog");
@@ -532,25 +511,32 @@ if(PLAYER_GRANULAR_AVAILABLE){
     }});
   refreshGranular();
 }
-// One activation policy for normal player/model inline numeric values.
+// One double-activation owner: pointer events qualify the two taps; the
+// trusted click performs writable focus synchronously (mobile keyboard).
+// Native dblclick is not another activation path.
 function bindDirectActivation(node,activate,isEditing=()=>false){
-  let first=null,pressed=null;
-  const clear=()=>{first=null;pressed=null;};
+  let first=null,pressed=null,ready=false;
+  const clear=()=>{first=null;pressed=null;ready=false;};
   node.addEventListener("pointerdown",event=>{
+    ready=false;
     if(event.button!==0||isEditing()){clear();return;}
     pressed={id:event.pointerId,x:event.clientX,y:event.clientY,at:performance.now()};
   });
   node.addEventListener("pointercancel",clear);
   node.addEventListener("pointerup",event=>{
     const p=pressed;pressed=null;
-    if(!p||p.id!==event.pointerId||isEditing()){first=null;return;}
+    if(!p||p.id!==event.pointerId||isEditing()){clear();return;}
     const now=performance.now();
     if(now-p.at>350||Math.hypot(event.clientX-p.x,event.clientY-p.y)>10){
-      first=null;return;
+      clear();return;
     }
     if(first&&now-first.at<=450&&Math.hypot(event.clientX-first.x,event.clientY-first.y)<=18){
-      first=null;activate();
+      first=null;ready=true;
     }else first={x:event.clientX,y:event.clientY,at:now};
+  });
+  node.addEventListener("click",event=>{
+    if(!ready||event.button!==0||isEditing())return;
+    clear();event.preventDefault();activate();
   });
   node.addEventListener("contextmenu",clear);
   node.addEventListener("keydown",event=>{
@@ -559,34 +545,63 @@ function bindDirectActivation(node,activate,isEditing=()=>false){
     }
   });
 }
+// Shared display/draft contract. data-canonical-value is a projection of
+// the consumer's accepted value, not a second DSP state owner.
+function renderInlineNumber(input){
+  const raw=input.dataset.canonicalValue??"";
+  const digits=input.dataset.displayDigits;
+  input.value=raw===""?"":digits===undefined?raw:
+    formatFixedDecimal(Number(raw),Number(digits));
+}
+function syncInlineNumber(input,value){
+  input.dataset.canonicalValue=value===null?"":String(value);
+  if(input.disabled){
+    input.readOnly=true;input.setCustomValidity("");
+  }
+  if(input.readOnly)renderInlineNumber(input);
+}
+function finishInlineNumber(input,commit){
+  if(input.readOnly)return;
+  const valid=input.validity.valid&&input.value.trim()!=="";
+  const changed=input.value!==input.dataset.canonicalValue;
+  input.readOnly=true;
+  // Commit only the explicit draft, never the rounded presentation value.
+  if(commit&&valid&&changed)
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  input.setCustomValidity("");renderInlineNumber(input);
+  if(document.activeElement===input)input.blur();
+}
 for(const input of document.querySelectorAll(".inline-number input[type=number]")){
   input.readOnly=true;
-  let original="";
+  if(input.dataset.canonicalValue===undefined)
+    syncInlineNumber(input,input.value);
   bindDirectActivation(input,()=>{
     if(input.disabled)return;
-    original=input.value;
     if(document.activeElement===input)input.blur();
-    input.readOnly=false;input.focus();
-    // The input must be writable before focus (including an already focused
-    // readonly mobile field). select() is optional on numeric controls.
+    input.readOnly=false;
+    input.value=input.dataset.canonicalValue??"";
+    input.focus({preventScroll:true});
     try{input.select();}catch{}
   },()=>!input.readOnly);
-  input.addEventListener("blur",()=>{
-    if(input.readOnly)return;
-    if(!input.validity.valid||!input.value.trim()){
-      input.value=original;input.setCustomValidity("");
-    }
-    input.readOnly=true;
-    if(input.id.startsWith("granular-"))refreshGranular(input.id.includes("-speed-")?"speed":"pitch");
-  });
+  // Native change on focus loss is not a commit. Only an explicit Enter
+  // dispatches the consumer's change handler, with the exact raw draft.
+  input.addEventListener("change",event=>{
+    if(!input.readOnly||event.isTrusted)event.stopImmediatePropagation();
+  },true);
+  input.addEventListener("input",()=>input.setCustomValidity(""));
   for(const eventType of ["pointerdown","contextmenu"])
     input.addEventListener(eventType,event=>{if(!input.readOnly)event.stopImmediatePropagation();},true);
   input.addEventListener("keydown",event=>{
-    if(input.readOnly||event.defaultPrevented)return;
-    if(event.key==="Escape"){
-      event.preventDefault();input.value=original;input.setCustomValidity("");input.blur();
-    }else if(event.key==="Enter"){event.preventDefault();input.blur();}
+    if(input.readOnly||event.defaultPrevented||event.isComposing)return;
+    if(event.key==="Escape"||event.key==="Enter"){
+      event.preventDefault();event.stopPropagation();
+      finishInlineNumber(input,event.key==="Enter");
+    }
   });
+  const rail=document.getElementById(input.id.replace(/-value$/,""));
+  if(rail?.type==="range")
+    for(const type of ["pointerdown","input","change"])
+      rail.addEventListener(type,()=>finishInlineNumber(input,false),true);
 }
 // Playback / model tab navigation owns presentation only. Existing song,
 // transport, output node, typed edits, research settings stay mounted.
@@ -896,7 +911,7 @@ clockEdit.addEventListener("keydown",event=>{
     event.preventDefault();finishClockEdit(event.key==="Enter");$("#elapsed").focus();
   }
 });
-clockEdit.addEventListener("blur",()=>finishClockEdit(true));
+// Losing focus does not implicitly commit or dismiss the position draft.
 function precisionMarkerCommand(command){
   const draft=precisionDraft;
   if(!draft||!precisionSourceCurrent(draft)||draft.markers!==loopMarkers){
@@ -3238,8 +3253,7 @@ const labPeriod=$("#lab-period-cycles"),labPeriodField=$("#lab-period-cycles-fie
 const labShortValue=$("#lab-short-value"),labLongValue=$("#lab-long-value"),
   labWindowsValue=$("#lab-windows-value"),labPeriodValue=$("#lab-period-cycles-value");
 const syncLabInput=(input,value,disabled)=>{
-  input.disabled=disabled;
-  if(document.activeElement!==input||input.readOnly)input.value=String(value);
+  input.disabled=disabled;syncInlineNumber(input,value);
 };
 const selectedPeriodCycles=()=>2**Number(labPeriod.value);
 function labStatusText(text){labStatus.textContent=text;}
@@ -3493,7 +3507,7 @@ function liveSliderValue(){
   $("#lab-period-cycles-output").textContent=String(period)+"周期";
   for(const [field,value] of [[labShortValue,short],[labLongValue,long],
     [labWindowsValue,windows],[labPeriodValue,period]])
-    if(document.activeElement!==field||field.readOnly)field.value=String(value);
+    syncInlineNumber(field,value);
 }
 [labShort,labLong,labWindows,labPeriod].forEach(node=>node.addEventListener("input",liveSliderValue));
 [labShort,labLong,labWindows,labPeriod].forEach(node=>mountRangeStepButtons(node));
@@ -3515,7 +3529,6 @@ for(const [input,slider,allowed,toSlider] of [
     liveSliderValue();
     void labSettingsChanged(slider);
   });
-  input.addEventListener("input",()=>input.setCustomValidity(""));
 }
 async function startModelPlayback(offset=null,appliedOverride=null){
   // A seek must not replace the active Worker config with a requested but

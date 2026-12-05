@@ -1328,7 +1328,7 @@ body.model-lab .inline-number input[type=number]:focus-visible{
 }
 body.model-lab .inline-number input:disabled{opacity:.5}
 body.model-lab .player-tune-control .inline-number input[type=number]{
-  width:3ch;min-width:2.2ch;max-width:12ch;min-height:38px;height:38px;
+  width:62px;min-width:0;max-width:100%;min-height:38px;height:38px;
   padding-inline:2px;box-sizing:content-box;
   flex:0 0 auto;
   appearance:textfield;-moz-appearance:textfield
@@ -1578,8 +1578,7 @@ body.model-lab:not([data-legacy-tools="1"]) #main-player-panel #play-main{
   .gear{width:40px;height:40px;min-width:40px}
   .wave-detail-wrap>.wave-zoom-actions{top:20px;right:4px}
 }
-/* Reserve the complete inline field, not only its shortest value. The
-   numeric input can grow within its cell without encroaching on the rail. */
+/* One fixed numeric cell for both readout and precise editing. */
 body.model-lab:not([data-legacy-tools="1"]) .player-tune-control{
   --player-tune-input-max:62px;
   --player-tune-unit-width:30px;
@@ -1598,7 +1597,7 @@ body.model-lab:not([data-legacy-tools="1"]) .player-tune-control .player-tune-un
   width:var(--player-tune-unit-width);min-width:0
 }
 body.model-lab:not([data-legacy-tools="1"]) .player-tune-control .inline-number input[type=number]{
-  height:32px;min-height:32px;min-width:0;max-width:100%;
+  height:32px;min-height:32px;width:100%;min-width:0;max-width:100%;
   box-sizing:border-box;justify-self:end
 }
 @media(max-width:650px){
@@ -1718,20 +1717,24 @@ body.model-lab .inline-number input[type=number]:not([readonly]):not(:disabled){
 body.model-lab .inline-number input[type=number][readonly]:focus-visible{outline:1px dotted #6ccbb3;outline-offset:-2px}
 
 /* One shared transport surface, unchanged play/shuttle targets. */
-.player-output-level{position:relative;flex:0 0 38px;width:38px;min-width:38px;margin:0;overflow:visible}
-#player-volume-toggle{display:grid;place-items:center;width:38px;height:38px;padding:6px;min-width:0}
-#player-volume-toggle svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.player-output-level{position:relative;flex:0 0 36px;width:36px;min-width:36px;margin:0;overflow:visible}
+#player-volume-toggle{display:grid;place-items:center;width:36px;height:36px;padding:0;min-width:0}
+#player-volume-toggle,#player-mute,#player-volume-toggle:hover:not(:disabled),#player-mute:hover:not(:disabled){
+  border:0;background:transparent;box-shadow:none
+}
+#player-volume-toggle svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 #player-volume-toggle .volume-off,#player-volume-toggle[data-muted="true"] .volume-waves{display:none}
 #player-volume-toggle[data-muted="true"] .volume-off{display:block}
-.player-volume-panel{position:absolute;right:0;top:100%;z-index:90;width:172px;display:grid;
-  grid-template-columns:minmax(0,1fr) 38px;gap:5px;align-items:center;padding:7px;
-  border:1px solid #426660;background:#142d33;border-radius:8px;box-shadow:0 4px 16px #0005;
-  font:11px/1.2 ui-monospace,monospace}
+/* Same 116px centered, floating range as μchordbot. The transparent
+   six-pixel bridge keeps the hover target continuous. No panel chrome. */
+.player-volume-panel{position:absolute;left:50%;top:100%;transform:translateX(-50%);
+  z-index:90;width:116px;display:grid;gap:0;justify-items:center;padding-top:6px;
+  border:0;background:transparent;box-shadow:none}
 .player-volume-panel[hidden]{display:none!important}
 .player-volume-panel input[type=range]{width:100%;min-width:0;min-height:32px;margin:0;accent-color:#70e6bb}
-.player-volume-panel output{text-align:right;font-variant-numeric:tabular-nums;color:#c7ded8}
-.player-volume-panel button{grid-column:1/-1;justify-self:end;padding:3px 8px;min-height:28px;font-size:11px}
-.player-volume-panel button[aria-pressed="true"]{background:#62d7b7;color:#062b24;border-color:#62d7b7}
+#player-mute{padding:0 4px;min-height:24px;font-size:11px;color:#c7ded8}
+#player-mute[aria-pressed="true"]{color:#70e6bb}
+#player-volume-toggle:focus-visible,#player-mute:focus-visible{outline:1px dotted #6ccbb3;outline-offset:2px}
 
 /* Link occupies the existing label gutter between rows, never a grid track. */
 .player-tune-grid{position:relative}
