@@ -1439,6 +1439,9 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     // precision entry, without starting audio or editing the interval.
     const keyboardBaseline=await audio();
     for(const target of ["#wave","#wave-detail"]){
+      const label=await page.$eval(target,el=>el.getAttribute("aria-label"));
+      assert.doesNotMatch(label,/精密指定/);
+      assert.match(label,/EnterまたはSpaceで位置・区間・目印を編集/);
       await page.focus(target);await page.keyboard.press("End");
       await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")===
         document.querySelector("#wave-detail").getAttribute("aria-valuemax"));
@@ -1446,6 +1449,9 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
       await page.waitForFunction(()=>document.querySelector("#wave-detail").getAttribute("aria-valuenow")==="0");
       await page.keyboard.press("Enter");
       await page.waitForSelector("#source-precision[open]");
+      assert.equal(await page.$eval("#source-precision",el=>
+        el.tagName==="SECTION"&&el.getAttribute("aria-modal")!=="true"),true,
+        "position editing remains an inline nonmodal section");
       await page.keyboard.press("Escape");
       await page.waitForSelector("#source-precision[open]",{hidden:true});
       await page.focus(target);await page.keyboard.press("Space");
