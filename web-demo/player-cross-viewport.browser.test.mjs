@@ -728,7 +728,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           first:inertiaGeometry[0],last:inertiaGeometry.at(-1),samples:inertiaGeometry.length,
           maxDrift:Math.max(...inertiaGeometry.flatMap(sample=>["rail","minus","plus","valueBox"].flatMap(key=>sample[key].map((v,i)=>Math.abs(v-inertiaGeometry[0][key][i]))))),
           dragValues:dragEvidence?.map(s=>s.value)??null}));
-        if(profile.name==="iphone-pwa-393x853"){
+        if(profile.name==="iphone-pwa-393x853"||!profile.touch){
           const prior=await page.evaluate(()=>({
             model:document.querySelector("#lab-model").value,
             individual:document.querySelector("#lab-individual-periods").checked,
@@ -773,7 +773,63 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           assert.equal(await page.$eval("#lab-long-value",el=>el.value),"4096");
           await tapStep("lab-long","plus");
           assert.equal(await page.$eval("#lab-long-value",el=>el.value),"8192");
+          const checkModelNumber=async(id,edited,invalid)=>{
+            const selector="#"+id+"-value";
+            const snapshot=()=>page.$eval(selector,(el,id)=>({
+              value:el.value,rail:document.getElementById(id).value,
+              readOnly:el.readOnly,disabled:el.disabled,
+              active:document.activeElement===el,
+              select:getComputedStyle(el).userSelect
+            }),id);
+            const initial=await snapshot();
+            assert.equal(initial.disabled,false,id+" is enabled");
+            const activate=async()=>{
+              const read=await snapshot();
+              assert.equal(read.readOnly,true,id+" normal state");
+              assert.equal(read.select,"none",id+" text selection while not editing");
+              await page.$eval(selector,el=>el.scrollIntoView({block:"center"}));
+              const tap=()=>profile.touch?page.tap(selector):page.click(selector);
+              await tap();
+              assert.equal((await snapshot()).readOnly,true,id+" single activation");
+              await tap();
+              const editing=await snapshot();
+              assert.equal(editing.readOnly,false,id+" double activation");
+              assert.equal(editing.active,true,id+" editing focus");
+              assert.equal(editing.select,"text",id+" editing selection");
+            };
+            const edit=async(value,key)=>{
+              await activate();
+              await page.keyboard.down("Control");
+              try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+              await page.keyboard.type(value);await page.keyboard.press(key);
+              const result=await snapshot();
+              assert.equal(result.readOnly,true,id+" exits editing");
+              assert.equal(result.select,"none",id+" restores selection lock");
+              assert.equal(await page.$eval("#settings-dialog",el=>el.open),true,
+                "Escape cancels only the number edit, not the settings surface");
+              return result;
+            };
+            const cancelled=await edit(edited,"Escape");
+            assert.equal(cancelled.value,initial.value,id+" cancellation");
+            assert.equal(cancelled.rail,initial.rail,id+" cancelled canonical rail");
+            const applied=await edit(edited,"Enter");
+            assert.equal(applied.value,edited,id+" commit");
+            assert.equal(Number(applied.rail),Math.log2(Number(edited)),id+" canonical rail");
+            const rejected=await edit(invalid,"Enter");
+            assert.equal(rejected.value,edited,id+" invalid input restores committed value");
+            assert.equal(rejected.rail,applied.rail,id+" invalid input cannot change DSP");
+            const restored=await edit(initial.value,"Enter");
+            assert.equal(restored.value,initial.value,id+" restore fixture");
+            assert.equal(restored.rail,initial.rail,id+" restored canonical rail");
+            return {id,cancel:true,commit:true,invalidRejected:true};
+          };
+          const inlineEvidence=[
+            await checkModelNumber("lab-short","256","300"),
+            await checkModelNumber("lab-long","4096","3000")
+          ];
           assert.equal(await page.$eval('[data-range-stepper="lab-windows"] button',el=>el.disabled),true);
+          assert.equal(await page.$eval("#lab-windows-value",el=>el.disabled&&el.readOnly&&
+            getComputedStyle(el).userSelect==="none"),true,"inactive reference windows cannot be edited");
           await page.select("#lab-model","pv");
           await page.$eval("#lab-individual-periods",el=>{el.checked=true;el.dispatchEvent(new Event("change",{bubbles:true}));});
           await page.waitForFunction(()=>!document.querySelector('[data-range-stepper="lab-period-cycles"] button').disabled&&
@@ -784,6 +840,10 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           const previousPeriod=await page.$eval("#lab-period-cycles",el=>Number(el.value));
           await tapStep("lab-period-cycles",previousPeriod<5?"plus":"minus");
           assert.equal(await page.$eval("#lab-period-cycles-value",el=>Number(el.value)),2**(previousPeriod+(previousPeriod<5?1:-1)));
+          const periodValue=await page.$eval("#lab-period-cycles-value",el=>el.value);
+          inlineEvidence.push(await checkModelNumber("lab-period-cycles",periodValue==="4"?"8":"4","3"));
+          console.log("U05_MODEL_INLINE "+JSON.stringify({profile:profile.name,
+            fields:inlineEvidence,disabledWindows:true}));
           await page.evaluate(prior=>{
             document.getElementById("lab-model").value=prior.model;
             document.getElementById("lab-individual-periods").checked=prior.individual;

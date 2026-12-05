@@ -896,7 +896,7 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
         Math.abs(Number(d.renderPitch)-pitch)<1e-6;
     },{timeout:15000},{route:routes[mode],speed,pitch});
     const edit=async(id,value)=>{
-      await page.click(id,{clickCount:2});await page.keyboard.down("Control");
+      await page.click(id);await page.click(id);await page.keyboard.down("Control");
       try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
       await page.keyboard.type(String(value));await page.keyboard.press("Enter");
       await page.keyboard.press("Tab");

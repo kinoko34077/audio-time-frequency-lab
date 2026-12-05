@@ -552,9 +552,6 @@ function bindDirectActivation(node,activate,isEditing=()=>false){
       first=null;activate();
     }else first={x:event.clientX,y:event.clientY,at:now};
   });
-  node.addEventListener("dblclick",event=>{
-    if(event.button===0&&!isEditing()){clear();event.preventDefault();activate();}
-  });
   node.addEventListener("contextmenu",clear);
   node.addEventListener("keydown",event=>{
     if(!isEditing()&&(event.key==="Enter"||event.key==="F2")){
