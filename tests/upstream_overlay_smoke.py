@@ -80,8 +80,8 @@ try:
       assert page.locator("#lab-speed,#lab-pitch").count()==0
       page.locator("#granular-speed-value").evaluate("(e)=>{e.value='1.5';e.dispatchEvent(new Event('change',{bubbles:true}));}")
       page.locator("#granular-pitch-value").evaluate("(e)=>{e.value='5';e.dispatchEvent(new Event('change',{bubbles:true}));}")
-      assert page.locator("#granular-speed-value").input_value()=="1.5"
-      assert page.locator("#granular-pitch-value").input_value()=="5"
+      assert page.locator("#granular-speed-value").input_value()=="1.50"
+      assert page.locator("#granular-pitch-value").input_value()=="5.00"
       # The actual user-facing default is the selected Phase Vocoder route.
       assert page.locator("#lab-model").input_value()=="pv"
       assert page.locator("#granular-speed").get_attribute("min")=="-2"
@@ -115,8 +115,8 @@ try:
       assert not page.locator(".model-legacy-fold").is_visible()
       assert page.locator("#settings-open").is_visible()
       assert page.locator("#model-transport-host #play-main").is_visible()
-      assert page.locator("#granular-speed-value").input_value()=="1.5"
-      assert page.locator("#granular-pitch-value").input_value()=="5"
+      assert page.locator("#granular-speed-value").input_value()=="1.50"
+      assert page.locator("#granular-pitch-value").input_value()=="5.00"
       # The compatibility model tab starts with its specialist details collapsed.
       assert page.locator(".model-extra-controls").get_attribute("open") is None
       page.locator(".model-extra-controls > summary").click()
