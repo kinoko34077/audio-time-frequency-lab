@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createPlayerWaveEditor,sourceRulerTicks} from "./player-wave-editor.mjs";
 
-function makeDrawingContext(segments,getWidth=()=>320,previewRects=[]){
+function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],guideLabels=[]){
   let lastPoint=null,fullClears=0;
   return new Proxy({}, {get:(target,key)=>{
     if(key==="clearRect")return (x,_y,width)=>{
-      if(x<=0&&width>=getWidth()){segments.length=0;fullClears++;}
+      if(x<=0&&width>=getWidth()){segments.length=0;guides.length=0;guideLabels.length=0;fullClears++;}
       else for(let i=segments.length-1;i>=0;i--)
         if(segments[i].x>=x&&segments[i].x<x+width)segments.splice(i,1);
       for(let i=previewRects.length-1;i>=0;i--)
@@ -16,12 +16,17 @@ function makeDrawingContext(segments,getWidth=()=>320,previewRects=[]){
     if(key==="fillRect")return (x,y,width,height)=>{
       if(target.fillStyle==="#75d9c5")previewRects.push({x,y,width,height});
     };
+    if(key==="fillText")return (label,x,y)=>{
+      if(target.fillStyle==="#a1b9bf")guideLabels.push({label,x,y});
+    };
     if(key==="fullClears")return fullClears;
     if(key==="beginPath")return ()=>{lastPoint=null;};
     if(key==="moveTo")return (x,y)=>{lastPoint={x,y};};
     if(key==="lineTo")return (x,y)=>{
       if(target.strokeStyle==="#75d9c5"&&lastPoint)
         segments.push({x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
+      if((target.strokeStyle==="#33595f99"||target.strokeStyle==="#33595f66")&&lastPoint)
+        guides.push({x1:lastPoint.x,y1:lastPoint.y,x2:x,y2:y});
       lastPoint={x,y};
     };
     return target[key]??(()=>{});
@@ -32,14 +37,15 @@ function makeDrawingContext(segments,getWidth=()=>320,previewRects=[]){
 function makeEditor(source,position=.5,callbacks={}){
   const noop=()=>{};
   let currentPosition=position;
-  const waveSegments=[],previewRects=[];let canvas;
-  const context=makeDrawingContext(waveSegments,()=>canvas.width,previewRects);
+  const waveSegments=[],previewRects=[],guides=[],guideLabels=[];let canvas;
+  const context=makeDrawingContext(waveSegments,()=>canvas.width,previewRects,guides,guideLabels);
   const listeners=new Map();
   canvas={isConnected:true,clientWidth:320,clientHeight:120,width:0,height:0,
     addEventListener:(name,handler)=>listeners.set(name,handler),
     getContext:()=>context,getBoundingClientRect:()=>({left:0,width:320}),
     setAttribute:noop,hasPointerCapture:()=>false,releasePointerCapture:noop,
     setPointerCapture:noop};
+  context.canvas=canvas;
   const node=()=>{
     const handlers=new Map();
     return {hidden:false,style:{},textContent:"",
@@ -69,7 +75,7 @@ function makeEditor(source,position=.5,callbacks={}){
     onScrubState:callbacks.onScrubState??noop,
     onScrubMotion:callbacks.onScrubMotion??noop});
   editor.setSource(source,48000);
-  return {editor,zoomIn,zoomOut,waveSegments,previewRects,wrap,
+  return {editor,zoomIn,zoomOut,waveSegments,previewRects,guides,guideLabels,wrap,
     pointer(type,id,x,y=60){
       const handler=listeners.get(type);
       assert.ok(handler,"missing pointer listener "+type);
@@ -1006,4 +1012,51 @@ test("an obsolete retry cannot mask the new viewport's terminal failure",async()
   }finally{rig?.editor.setSource(null,48000);
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
     else delete globalThis.devicePixelRatio;}
+});
+
+test("time guides share source ticks and dBFS guides share the linear signal axis",async()=>{
+  const rate=48000,sourceFrames=rate*2,amplitude=10**(-6/20);
+  const reads=[];let activeReads=0;
+  const source={sourceFrames,maxReadFrames:32768,overviewPeaks:[],
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){
+      activeReads++;reads.push({startFrame,count});
+      try{return {startFrame,channels:[Float32Array.from({length:count},(_,i)=>i%2?amplitude:-amplitude)]};}
+      finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  const near=(actual,expected)=>assert.ok(Math.abs(actual-expected)<.0001,actual+" != "+expected);
+  try{
+    rig=makeEditor(source,1);await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
+    const checkTime=(center,span)=>{
+      const vertical=rig.guides.filter(g=>g.x1===g.x2&&g.y1!==g.y2);
+      const expected=sourceRulerTicks(center,span,sourceFrames,rate,5);
+      assert.equal(vertical.length,expected.length);
+      vertical.forEach((g,i)=>{near(g.x1,expected[i].fraction*320);assert.equal(g.y2,120);});
+    };
+    checkTime(rate,sourceFrames);
+    const lower=60+amplitude*48,upper=60-amplitude*48;
+    const horizontal=rig.guides.filter(g=>g.y1===g.y2);
+    assert.ok(horizontal.some(g=>Math.abs(g.y1-lower)<.0001));
+    assert.ok(horizontal.some(g=>Math.abs(g.y1-upper)<.0001));
+    near(rig.guideLabels.find(g=>g.label==="−6").y,lower);
+    assert.ok(rig.guideLabels.some(g=>g.label==="0 dBFS"));
+    assert.ok(rig.waveSegments.some(g=>Math.abs(g.y1-upper)<.0001));
+    // The signal's minimum one-pixel stroke extension remains unchanged.
+    assert.ok(rig.waveSegments.some(g=>Math.abs(g.y2-lower-1)<.0001));
+    for(let i=1;i<rig.guideLabels.length;i++)
+      assert.ok(rig.guideLabels[i-1].y-rig.guideLabels[i].y>=11.5);
+    rig.zoomIn.click();await waitForReadQuiet(source,reads);
+    const span=sourceFrames/2;checkTime(rate,span);
+    rig.setPosition(.25);rig.editor.refresh();await waitForReadQuiet(source,reads);
+    checkTime(rate*.25,span);
+    assert.equal(rig.guideLabels.find(g=>g.label==="−6").y,lower);
+  }finally{
+    rig?.editor.setSource(null,rate);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;
+  }
 });
