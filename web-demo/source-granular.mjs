@@ -23,6 +23,12 @@ export function createGranularTimePitch({
   const srcPerOutput=sourceSampleRate/outputSampleRate;
   let outputFrames=0,direction=1,pitch=0,factor=1,revision=0;
   const grains=new Map();
+  const search=alignmentMode==="wsola"?Math.max(256,Math.min(1024,
+    Math.round(sourceSampleRate*.015))):180;
+  const overlap=Math.max(128,grainFrames-hopFrames);
+  const reference=alignmentMode==="wsola"?Math.max(overlap,Math.min(grainFrames*3,
+    Math.round(sourceSampleRate*.028))):48;
+  let sourceStep=0;
   // Old overlap grains retain their pitch ratios while new ones adopt edits.
   const grainRatios=new Map();
   // Bounded output transition prevents a new pitch/speed epoch from jumping
@@ -48,6 +54,16 @@ export function createGranularTimePitch({
   }
   setPitch(pitchSemitones);
   return {
+    get sourceContext(){
+      // Grain centers follow transport, but grain-local pitch and alignment
+      // read a different PCM interval. Include the correlation reference and
+      // both sides of still-active grains, including their previous pitches.
+      let maxRatio=factor;
+      for(const r of grainRatios.values())maxRatio=Math.max(maxRatio,r);
+      const radius=Math.ceil((half+hopFrames)*Math.abs(sourceStep)+
+        Math.max(half,hopFrames+reference)*maxRatio*srcPerOutput+search+1);
+      return {centerAhead:0,before:radius,after:radius,wrapSource:true};
+    },
     get state(){return {
       pitchSemitones:pitch,pitchRatio:factor,
       pitchRevision:revision,outputFrames,
@@ -77,6 +93,7 @@ export function createGranularTimePitch({
       if(state.speed>0)direction=1;
       else if(state.speed<0)direction=-1;
       const step=state.speed*srcPerOutput;
+      sourceStep=step;
       const grainStep=direction*factor*srcPerOutput;
       let missing=0,firstMissingFrame=null;
       const baseOutput=outputFrames,baseSource=state.sourceFrame;
@@ -93,11 +110,6 @@ export function createGranularTimePitch({
       // waveform-correlation idea. It is not spectral bin synthesis and does
       // not relabel a PV/Granular render as WSOLA.
       const bestWsolaOffset=(previous,previousStep,desired,grainStep)=>{
-        const overlap=Math.max(128,grainFrames-hopFrames);
-        const search=Math.max(256,Math.min(1024,
-          Math.round(sourceSampleRate*.015)));
-        const reference=Math.max(overlap,Math.min(grainFrames*3,
-          Math.round(sourceSampleRate*.028)));
         const score=(d,qStep)=>{
           let shortDot=0,shortA=0,shortB=0;
           let longDot=0,longA=0,longB=0,valid=0;
@@ -146,7 +158,7 @@ export function createGranularTimePitch({
           // Waveform-similarity phase alignment. The bounded search is
           // intentionally conservative: this is a prototype, not an
           // arbitrary-time high-quality WSOLA replacement.
-          for(let d=-180;d<=180;d+=2){
+          for(let d=-search;d<=search;d+=2){
             let error=0,valid=0;
             for(let ch=0;ch<channelCount;ch++){
               for(let q=-48;q<=48;q+=4){
@@ -159,7 +171,7 @@ export function createGranularTimePitch({
               }
             }
             if(valid>=15*channelCount){
-              error=error/valid+1e-7*(d/180)**2;
+              error=error/valid+1e-7*(d/search)**2;
               if(error<min){min=error;best=d;}
             }
           }
