@@ -1,5 +1,6 @@
 import {MODEL_LABELS} from "./model-route.mjs";
 import {naturalPitchSemitones} from "./source-timeline.mjs";
+import {formatFixedDecimal} from "./parameter-units.mjs";
 const TRANSPORT_LABELS={playing:'再生中',paused:'一時停止中',stopped:'停止中'};
 const PHASE_LABELS={
   ready:'次回再生で適用',pending:'反映中',applied:'反映済み',
@@ -7,11 +8,10 @@ const PHASE_LABELS={
 };
 
 
-function signed(value,digits){
+function signed(value){
   const number=Number(value);
-  if(!Number.isFinite(number))throw new RangeError('playback status value must be finite');
-  if(number===0)return number.toFixed(digits);
-  return (number>0?'+':'−')+Math.abs(number).toFixed(digits);
+  if(number===0)return formatFixedDecimal(number);
+  return (number>0?'+':'−')+formatFixedDecimal(Math.abs(number));
 }
 
 export function formatPlaybackStatus({transport,phase,model,individual=false,
@@ -25,10 +25,10 @@ export function formatPlaybackStatus({transport,phase,model,individual=false,
   if(rateLinked){
     const natural=naturalPitchSemitones(speed);
     return `${transportLabel}・${phaseLabel}・音程連動（原PCM）\n`+
-      `${signed(speed,3)}×・${natural===null?"—":signed(natural,3)+"半音"}`;
+      `${signed(speed)}×・${natural===null?"—":signed(natural)+"半音"}`;
   }
   return `${transportLabel}・${phaseLabel}・${selectedModel}\n`+
-    `${signed(speed,3)}×・${signed(pitch,3)}半音`;
+    `${signed(speed)}×・${signed(pitch)}半音`;
 }
 
 export function rendererMatchesSelection({processingMode,selectedMode,

@@ -303,7 +303,7 @@ test("live Audio Lab routes the selected Rust model through the shared PCM node"
     await page.$eval("#scrub-inertia",el=>{
       el.value="220";el.dispatchEvent(new Event("input",{bubbles:true}));
     });
-    assert.equal(await page.$eval("#scrub-inertia-value",el=>el.textContent),"220%");
+    assert.equal(await page.$eval("#scrub-inertia-value",el=>el.value),"220");
     assert.equal(await page.evaluate(()=>localStorage.getItem(
       "audio-lab-scrub-inertia")),"220");
     await page.click("#main-tab-player");
@@ -417,8 +417,8 @@ test("default desktop player: changing DSP while paused does not start playback"
     const snap=()=>page.evaluate(()=>({
       frame:document.querySelector("#wave").getAttribute("aria-valuenow"),
       starts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts),
-      speed:document.querySelector("#granular-speed-value").value,
-      pitch:document.querySelector("#granular-pitch-value").value,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
+      pitch:document.querySelector("#granular-pitch-value").dataset.canonicalValue,
       play:document.querySelector("#play-main").title
     }));
     const before=await snap();

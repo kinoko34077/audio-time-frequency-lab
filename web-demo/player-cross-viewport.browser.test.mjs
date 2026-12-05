@@ -318,8 +318,10 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             assert.ok(g.railHit,"rail right edge must not be covered by the inline group: "+
               profile.name+" "+JSON.stringify(g));
             assert.ok(Math.abs(g.left-baselineTuning[index].left)<.25&&
-              Math.abs(g.right-baselineTuning[index].right)<.25,
-              "digits must not move the rail: "+profile.name+" "+JSON.stringify(g));
+              Math.abs(g.right-baselineTuning[index].right)<.25&&
+              Math.abs(g.inputLeft-baselineTuning[index].inputLeft)<.25&&
+              Math.abs(g.inputRight-baselineTuning[index].inputRight)<.25,
+              "digits must not move the rail or readout: "+profile.name+" "+JSON.stringify(g));
           }
         console.log("U03_TUNING_CLEARANCE "+JSON.stringify({profile:profile.name,
           baseline:baselineTuning,precise:tuningSamples.at(-1)}));
@@ -328,9 +330,9 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           const el=document.querySelector(selector),rect=el.getBoundingClientRect();
           return {value:el.value,width:rect.width};
         }));
+        assert.deepEqual(typedWidths.map(input=>input.value),["-1.24","7.12"]);
         assert.ok(typedWidths.every(input=>input.width<70&&input.width>=input.value.length*6),
-          "editable numeric fields grow to their text instead of reserving nine characters: "+
-            JSON.stringify(typedWidths));
+          "fixed two-decimal readouts fit the reserved cells: "+JSON.stringify(typedWidths));
         assert.equal(await page.evaluate(()=>Math.abs(
           document.querySelector("#granular-speed").getBoundingClientRect().right-
           document.querySelector("#granular-pitch").getBoundingClientRect().right)<=1),true,
@@ -341,34 +343,37 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         await page.$eval("#granular-speed-value",el=>el.scrollIntoView({block:"center"}));
         await page.focus("#granular-speed-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
-        assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.237");
         assert.equal(await page.$eval("#vr-wheel-overlay",el=>
           el.querySelectorAll(".vr-wheel-track").length),6);
         await page.click("[data-wheel-done]");
-        assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.237");
         await page.focus("#granular-pitch-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
         await new Promise(resolve=>setTimeout(resolve,80));
         await page.$eval('.vr-wheel-track[data-wheel-place="-4"]',el=>el.focus());
         await page.keyboard.press("ArrowDown");
-        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1235");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1235");
         await page.click("button[data-wheel-cancel]");
         await page.waitForFunction(()=>document.querySelector("#vr-wheel-overlay").hidden);
-        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1234");
         const tuneGeometry=()=>page.evaluate(()=>[...document.querySelectorAll(".player-tune-control")].map(el=>{
           const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
         }));
         const preLink=await tuneGeometry();
-        const independentPitch=await page.$eval("#granular-pitch-value",el=>el.value);
-        const speedForLink=Number(await page.$eval("#granular-speed-value",el=>el.value));
+        const independentPitch=await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue);
+        const speedForLink=Number(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue));
         if(profile.touch)await page.tap("#granular-rate-link");else await page.click("#granular-rate-link");
         assert.equal(await page.$eval("#granular-rate-link",el=>el.getAttribute("aria-pressed")),"true");
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.disabled),true);
-        assert.ok(Math.abs(Number(await page.$eval("#granular-pitch-value",el=>el.value))-12*Math.log2(Math.abs(speedForLink)))<.000001);
+        const linkedPitch=12*Math.log2(Math.abs(speedForLink));
+        assert.ok(Math.abs(Number(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue))-linkedPitch)<.000001);
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),linkedPitch.toFixed(2),
+          "linked pitch never exposes its full computed precision");
         assert.deepEqual(await tuneGeometry(),preLink,"link adds no row or gap");
         if(profile.touch)await page.tap("#granular-rate-link");else await page.click("#granular-rate-link");
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.disabled),false);
-        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),independentPitch);
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),independentPitch);
         assert.deepEqual(await tuneGeometry(),preLink);
         await page.focus("#granular-pitch-value");await page.keyboard.down("Alt");try{await page.keyboard.press("ArrowDown");}finally{await page.keyboard.up("Alt");}
         await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
@@ -376,7 +381,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         await page.$eval('.vr-wheel-track[data-wheel-place="-4"]',el=>el.focus());
         await page.keyboard.press("ArrowDown");
         await page.click("[data-wheel-done]");
-        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1235");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1235");
         // Direct keyboard editing remains available for exact values beyond
         // a particular wheel display precision; restore the existing fixture.
         await page.focus("#granular-pitch-value");
@@ -386,7 +391,13 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
         await page.keyboard.type("7.1234");
         await page.keyboard.press("Tab");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.readOnly),false);
         assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1235",
+          "focus loss cannot commit a draft");
+        await page.focus("#granular-pitch-value");await page.keyboard.press("Enter");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1234");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.12");
         assert.equal(await page.$eval("#vr-wheel-overlay",el=>el.hidden),true);
         // A precise pre-existing value must survive opening the wheel
         // even when its columns need horizontal scrolling on narrow screens.
@@ -407,7 +418,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         });
         assert.deepEqual(precision,{columns:15,firstVisible:true,lastVisible:true});
         await page.click("[data-wheel-done]");
-        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"-7.123456789012");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"-7.123456789012");
         await page.evaluate(()=>{
           const p=document.querySelector("#granular-pitch-value");
           p.value="7.1234";p.dispatchEvent(new Event("change",{bubbles:true}));
@@ -426,6 +437,10 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           // direct DOM mutation. Verify typed values and canonical slider.
           if(profile.touch)await page.tap(selector);else await page.click(selector);
           assert.equal(await page.$eval(selector,el=>el.readOnly),true,kind+" single activation stays readonly");
+          const interrupt="#granular-"+(kind==="speed"?"pitch":"speed")+"-label";
+          if(profile.touch){await page.tap(interrupt);await page.tap(selector);}
+          else{await page.click(interrupt);await page.click(selector);}
+          assert.equal(await page.$eval(selector,el=>el.readOnly),true,kind+" interrupted single taps cannot activate");
           if(profile.touch)await page.tap(selector);else await page.click(selector);
           assert.equal(await page.$eval(selector,el=>!el.readOnly&&document.activeElement===el),true,kind+" double activation");
           assert.equal(await page.$eval(selector,el=>getComputedStyle(el).userSelect),"text");
@@ -435,15 +450,28 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           assert.equal(editBox.height,readBox.height,"editing cannot grow the row");
           assert.equal(editBox.width,readBox.width,"activation cannot grow the value");
           await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
-          await page.keyboard.type(edited);await page.keyboard.press("Enter");
+          await page.keyboard.type(edited);
+          const other=kind==="speed"?"pitch":"speed";
+          if(profile.touch)await page.tap("#granular-"+other+"-label");
+          else await page.click("#granular-"+other+"-label");
+          await page.focus("#granular-"+other);
+          assert.equal(await page.$eval(selector,el=>el.readOnly),false,
+            "another control cannot dismiss the inline edit");
           assert.equal(await page.$eval(selector,el=>el.value),edited);
+          assert.equal(await page.$eval(selector,el=>el.dataset.canonicalValue),original);
+          if(profile.touch)await page.tap(selector);else await page.click(selector);
+          assert.equal(await page.$eval(selector,el=>document.activeElement===el&&!el.readOnly),true);
+          await page.keyboard.press("Enter");
+          assert.equal(await page.$eval(selector,el=>el.dataset.canonicalValue),edited);
+          assert.equal(await page.$eval(selector,el=>el.value),Number(edited).toFixed(2));
           assert.equal(await page.$eval("#granular-"+kind,el=>Number(el.value)),Number(edited));
           assert.equal(await page.$eval(selector,el=>el.readOnly),true);
           if(profile.touch){await page.tap(selector);await page.tap(selector);}
           else{await page.click(selector);await page.click(selector);}
           await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
           await page.keyboard.type(original);await page.keyboard.press("Enter");
-          assert.equal(await page.$eval(selector,el=>el.value),original);
+          assert.equal(await page.$eval(selector,el=>el.dataset.canonicalValue),original);
+          assert.equal(await page.$eval(selector,el=>el.value),Number(original).toFixed(2));
           assert.equal(await page.$eval(selector,el=>el.readOnly),true);
           assert.equal(await page.$eval(selector,el=>getComputedStyle(el).boxShadow),"none");
           if(profile.touch){await page.tap(selector);await page.tap(selector);}
@@ -451,15 +479,45 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           assert.equal(await page.$eval(selector,el=>!el.readOnly&&document.activeElement===el),true);
           await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
           await page.keyboard.type(edited);await page.keyboard.press("Escape");
-          assert.equal(await page.$eval(selector,el=>el.value),original,"Escape restores the pre-edit value");
+          assert.equal(await page.$eval(selector,el=>el.dataset.canonicalValue),original,"Escape restores the pre-edit value");
+          assert.equal(await page.$eval(selector,el=>el.value),Number(original).toFixed(2));
           assert.equal(await page.$eval(selector,el=>el.readOnly),true);
           assert.equal(await page.$eval(selector,el=>getComputedStyle(el).boxShadow),"none");
+          if(profile.touch){await page.tap(selector);await page.tap(selector);}
+          else{await page.click(selector);await page.click(selector);}
+          assert.equal(await page.$eval(selector,el=>el.value),original,
+            "editing restores the full canonical precision");
+          await page.keyboard.down("Control");try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+          await page.keyboard.type(edited);
+          const railSelector="#granular-"+kind;
+          if(profile.touch)await page.tap(railSelector);else await page.click(railSelector);
+          assert.equal(await page.$eval(selector,el=>el.readOnly),true,"rail action ends editing");
+          assert.notEqual(await page.$eval(selector,el=>el.dataset.canonicalValue),edited,
+            "discard the draft rather than applying it on focus loss");
+          await page.$eval(selector,(el,value)=>{
+            el.value=value;el.dispatchEvent(new Event("change",{bubbles:true}));
+          },original);
         }
         assert.equal(await page.$eval("#player-volume-panel",el=>el.hidden),true);
         const headerBefore=await page.$eval(".header",el=>el.getBoundingClientRect().height);
         if(profile.touch)await page.tap("#player-volume-toggle");
         else await page.hover("#player-volume-toggle");
         await page.waitForSelector("#player-volume-panel:not([hidden])");
+        const volumeStyle=await page.evaluate(()=>{
+          const shell=document.querySelector("#player-volume-control").getBoundingClientRect();
+          const panel=document.querySelector("#player-volume-panel").getBoundingClientRect();
+          const chrome=["#player-volume-toggle","#player-volume-panel","#player-mute"].map(id=>{
+            const s=getComputedStyle(document.querySelector(id));
+            return {border:s.borderTopWidth,background:s.backgroundColor,shadow:s.boxShadow};
+          });
+          return {chrome,shell:shell.width,panel:panel.width,
+            centerError:Math.abs((shell.left+shell.right-panel.left-panel.right)/2),
+            svg:document.querySelector("#player-volume-toggle svg").getBoundingClientRect().width};
+        });
+        assert.ok(volumeStyle.chrome.every(v=>v.border==="0px"&&v.background==="rgba(0, 0, 0, 0)"&&v.shadow==="none"),
+          "reference volume reveal has no panel or button chrome: "+JSON.stringify(volumeStyle));
+        assert.equal(volumeStyle.shell,36);assert.equal(volumeStyle.svg,18);
+        assert.equal(volumeStyle.panel,116);assert.ok(volumeStyle.centerError<=.5);
         assert.equal(await page.$eval(".header",el=>el.getBoundingClientRect().height),headerBefore);
         assert.equal(await page.$eval("#player-volume",el=>{const r=el.getBoundingClientRect();
           return r.width>60&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;}),true);
@@ -520,7 +578,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         await page.click("#fw-unit-snap-menu button:nth-child(1)");
         assert.equal(await page.$eval("#granular-speed",el=>el.max),"1");
         assert.equal(await page.$eval("#granular-speed",el=>el.value),"-1");
-        assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.237");
         if(profile.touch){
           await page.evaluate(()=>{
             window.__u07MenuTrace=[];
@@ -555,12 +613,12 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         assert.equal(await page.$eval('#fw-unit-snap-menu [aria-checked="true"]',el=>el.textContent),"±1倍");
         await page.click("#fw-unit-snap-menu button:nth-child(4)");
         assert.equal(await page.$eval("#granular-speed",el=>el.max),"8");
-        assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.237");
         await page.click("#granular-speed-label",{button:"right"});
         await page.click("#fw-unit-snap-menu button:nth-child(2)");
         assert.equal(await page.$eval("#granular-speed",el=>el.max),"2");
-        assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
-        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.237");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1234");
         assert.equal(await page.evaluate(()=>document.querySelectorAll("#fw-unit-snap-menu").length),1);
         console.log("U05_SPEED_RANGE "+JSON.stringify({profile:profile.name,railWidth:geometry.speedSlider.width,
           labelWidth:geometry.speedLabel.width,canonicalSpeed:"-1.237",rangeRestored:2,
@@ -583,10 +641,20 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         const stepSelector=(id,side)=>'[data-range-stepper="'+id+'"] [data-range-step="'+side+'"]';
         const tapStep=async(id,side)=>{
           const selector=stepSelector(id,side);
+          // Bring the actual target into the scrollport before the one
+          // pointer sequence; do not retry or synthesize a successful step.
+          await page.$eval(selector,el=>el.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"}));
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+          const hit=await page.$eval(selector,el=>{
+            const r=el.getBoundingClientRect(),target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            return {hit:el.contains(target),target:target?.id||target?.className||target?.tagName,
+              disabled:el.disabled,rect:r.toJSON()};
+          });
+          assert.ok(hit.hit&&!hit.disabled,"step target must be reachable: "+id+" "+side+" "+JSON.stringify(hit));
           await (profile.touch?page.tap(selector):page.click(selector));
         };
-        const readSpeed=()=>page.$eval("#granular-speed-value",el=>el.value);
-        const readPitch=()=>page.$eval("#granular-pitch-value",el=>el.value);
+        const readSpeed=()=>page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue);
+        const readPitch=()=>page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue);
         await tapStep("granular-speed","plus");assert.equal(await readSpeed(),"-1.227");
         await tapStep("granular-speed","minus");assert.equal(await readSpeed(),"-1.237");
         await tapStep("granular-pitch","plus");assert.equal(await readPitch(),"7.2234");
@@ -611,7 +679,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             try{
               if(touch)await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{...point,id:1}]});
               else{await page.mouse.move(point.x,point.y);await page.mouse.down();}
-              await page.waitForFunction(()=>Number(document.querySelector("#granular-speed-value").value)>=-1.207,
+              await page.waitForFunction(()=>Number(document.querySelector("#granular-speed-value").dataset.canonicalValue)>=-1.207,
                 {timeout:2500});
               if(touch)await touch.send("Input.dispatchTouchEvent",{type:cancel?"touchCancel":"touchEnd",touchPoints:[]});
               else if(cancel){await page.evaluate(()=>window.dispatchEvent(new Event("blur")));await page.mouse.up();}
@@ -668,7 +736,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           const rail=document.querySelector("#scrub-inertia"),root=rail.parentElement;
           const value=document.querySelector("#scrub-inertia-value");
           const box=el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];};
-          const capture=()=>({value:value.textContent,rail:box(rail),
+          const capture=()=>({value:value.value,rail:box(rail),
             minus:box(root.querySelector('[data-range-step="minus"]')),
             plus:box(root.querySelector('[data-range-step="plus"]')),valueBox:box(value),
             valueFits:value.scrollWidth<=value.clientWidth+1});
@@ -702,12 +770,25 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             };
             window.__u14Record=record;record();el.addEventListener("input",record);
           });
+          // Coordinate-based native touch must start on the visible range,
+          // after dialog scrolling/recentering has actually settled.
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
           const rect=await page.$eval(rail,el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};});
           const touch=await page.createCDPSession();
           try{
             const point=fraction=>({x:Math.round(rect.x+rect.w*fraction),y:Math.round(rect.y+rect.h/2),id:1});
-            await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point(.31)]});
-            for(const fraction of [.26,.36,.29,.40,.25,.42,.30,.39]){
+            const start=point(.31);
+            const hit=await page.evaluate(({x,y})=>{
+              const target=document.elementFromPoint(x,y);
+              return {id:target?.id,tag:target?.tagName,
+                viewport:[visualViewport.width,visualViewport.height,visualViewport.offsetLeft,visualViewport.offsetTop]};
+            },start);
+            assert.equal(hit.id,"scrub-inertia","native touch start must hit the rail: "+JSON.stringify(hit));
+            await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[start]});
+            // Start a native drag beyond the browser touch-slop distance,
+            // then exercise repeated small movements across the digit boundary.
+            // Short oscillations alone can be classified as a stationary touch.
+            for(const fraction of [.65,.26,.36,.29,.40,.25,.42,.30,.39]){
               await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point(fraction)]});
               await new Promise(resolve=>setTimeout(resolve,45));
             }
@@ -728,7 +809,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           first:inertiaGeometry[0],last:inertiaGeometry.at(-1),samples:inertiaGeometry.length,
           maxDrift:Math.max(...inertiaGeometry.flatMap(sample=>["rail","minus","plus","valueBox"].flatMap(key=>sample[key].map((v,i)=>Math.abs(v-inertiaGeometry[0][key][i]))))),
           dragValues:dragEvidence?.map(s=>s.value)??null}));
-        if(profile.name==="iphone-pwa-393x853"){
+        if(profile.name==="iphone-pwa-393x853"||!profile.touch){
           const prior=await page.evaluate(()=>({
             model:document.querySelector("#lab-model").value,
             individual:document.querySelector("#lab-individual-periods").checked,
@@ -740,7 +821,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           await tapStep("scrub-inertia",inertiaSide);
           const inertiaAfter=inertiaBefore+(inertiaSide==="plus"?10:-10);
           assert.equal(await page.$eval("#scrub-inertia",el=>Number(el.value)),inertiaAfter);
-          assert.equal(await page.$eval("#scrub-inertia-value",el=>el.textContent),inertiaAfter+"%");
+          assert.equal(await page.$eval("#scrub-inertia-value",el=>el.value),String(inertiaAfter));
           await tapStep("scrub-inertia",inertiaSide==="plus"?"minus":"plus");
           await page.click(".model-extra-controls>summary");
           await page.waitForFunction(()=>document.querySelector(".model-extra-controls").open);
@@ -758,22 +839,118 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             const read=()=>[rail,root.firstElementChild,root.lastElementChild].map(el=>{
               const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
             }).flat();
+            const value=root.parentElement.querySelector(".inline-number").getBoundingClientRect();
+            const railBox=root.getBoundingClientRect();
+            const disjoint=railBox.right<=value.left+.25&&rail.getBoundingClientRect().width>0;
             const saved=rail.value,values=[rail.min,rail.max,saved,rail.min,rail.max,saved];
             const samples=values.map(value=>{
               rail.value=value;rail.dispatchEvent(new Event("input",{bubbles:true}));return read();
             });
-            return {id,drift:Math.max(...samples.flatMap(row=>row.map((v,i)=>Math.abs(v-samples[0][i]))))};
+            return {id,disjoint,drift:Math.max(...samples.flatMap(row=>row.map((v,i)=>Math.abs(v-samples[0][i]))))};
           }),ids);
           const modelGeometry=await stableModelRails(["lab-short","lab-long","lab-windows"]);
-          assert.ok(modelGeometry.every(r=>r.drift<=.25),"advanced rail digit stability: "+JSON.stringify(modelGeometry));
+          assert.ok(modelGeometry.every(r=>r.disjoint&&r.drift<=.25),"advanced rail hit target clearance and digit stability: "+JSON.stringify(modelGeometry));
           await tapStep("lab-short","plus");
           assert.equal(await page.$eval("#lab-short-value",el=>el.value),"1024");
           await tapStep("lab-short","plus");
           assert.equal(await page.$eval("#lab-short-value",el=>el.value),"2048");
           assert.equal(await page.$eval("#lab-long-value",el=>el.value),"4096");
+          // Record one real operation, including the range mutation and
+          // any cancel, so a missed action cannot be mislabeled a rounding bug.
+          await page.evaluate(()=>{
+            const rail=document.querySelector("#lab-long"),root=rail.parentElement;
+            window.__longStepTrace=[];
+            for(const type of ["pointerdown","pointerup","pointercancel","lostpointercapture","click","input","change"])
+              root.addEventListener(type,event=>window.__longStepTrace.push({
+                type,target:event.target.id||event.target.dataset.rangeStep,
+                value:rail.value,max:rail.max,disabled:rail.disabled,
+                display:document.querySelector("#lab-long-value").value
+              }),{capture:true});
+          });
           await tapStep("lab-long","plus");
-          assert.equal(await page.$eval("#lab-long-value",el=>el.value),"8192");
+          assert.equal(await page.$eval("#lab-long-value",el=>el.value),"8192",
+            "single long-window step: "+JSON.stringify(await page.evaluate(()=>window.__longStepTrace)));
+          const checkModelNumber=async(id,edited,invalid,toRail=Math.log2)=>{
+            const selector="#"+id+"-value";
+            const snapshot=()=>page.$eval(selector,(el,id)=>({
+              value:el.value,rail:document.getElementById(id).value,
+              readOnly:el.readOnly,disabled:el.disabled,
+              active:document.activeElement===el,
+              select:getComputedStyle(el).userSelect
+            }),id);
+            const initial=await snapshot();
+            assert.equal(initial.disabled,false,id+" is enabled");
+            const activate=async()=>{
+              const read=await snapshot();
+              assert.equal(read.readOnly,true,id+" normal state");
+              assert.equal(read.select,"none",id+" text selection while not editing");
+              await page.$eval(selector,el=>el.scrollIntoView({block:"center"}));
+              const tap=()=>profile.touch?page.tap(selector):page.click(selector);
+              await tap();
+              assert.equal((await snapshot()).readOnly,true,id+" single activation");
+              await tap();
+              const editing=await snapshot();
+              assert.equal(editing.readOnly,false,id+" double activation");
+              assert.equal(editing.active,true,id+" editing focus");
+              assert.equal(editing.select,"text",id+" editing selection");
+            };
+            const edit=async(value,key)=>{
+              await activate();
+              await page.keyboard.down("Control");
+              try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+              await page.keyboard.type(value);await page.keyboard.press(key);
+              const result=await snapshot();
+              assert.equal(result.readOnly,true,id+" exits editing");
+              assert.equal(result.select,"none",id+" restores selection lock");
+              assert.equal(await page.$eval("#settings-dialog",el=>el.open),true,
+                "Escape cancels only the number edit, not the settings surface");
+              return result;
+            };
+            const cancelled=await edit(edited,"Escape");
+            assert.equal(cancelled.value,initial.value,id+" cancellation");
+            assert.equal(cancelled.rail,initial.rail,id+" cancelled canonical rail");
+            const applied=await edit(edited,"Enter");
+            assert.equal(applied.value,edited,id+" commit");
+            assert.equal(Number(applied.rail),toRail(Number(edited)),id+" canonical rail");
+            const rejected=await edit(invalid,"Enter");
+            assert.equal(rejected.value,edited,id+" invalid input restores committed value");
+            assert.equal(rejected.rail,applied.rail,id+" invalid input cannot change DSP");
+            const restored=await edit(initial.value,"Enter");
+            assert.equal(restored.value,initial.value,id+" restore fixture");
+            assert.equal(restored.rail,initial.rail,id+" restored canonical rail");
+            const railMax=await page.$eval("#"+id,el=>el.max);
+            let boundaryExit=false;
+            if(initial.rail===railMax){
+              await activate();
+              await page.keyboard.down("Control");
+              try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+              await page.keyboard.type(edited);
+              // At a clamped endpoint the step emits no input/change, but
+              // the explicit step operation must still cancel the draft.
+              await tapStep(id,"plus");
+              const boundary=await snapshot();
+              assert.equal(boundary.readOnly,true,id+" bound step ends editing");
+              assert.equal(boundary.value,initial.value,id+" bound step discards draft");
+              assert.equal(boundary.rail,initial.rail,id+" bound step cannot change value");
+              boundaryExit=true;
+            }
+            return {id,cancel:true,commit:true,invalidRejected:true,boundaryExit};
+          };
+          await page.$eval("#scrub-inertia",el=>{
+            el.value=el.max;el.dispatchEvent(new Event("input",{bubbles:true}));
+          });
+          const inlineEvidence=[
+            await checkModelNumber("scrub-inertia","100","155",Number),
+            await checkModelNumber("lab-short","256","300"),
+            await checkModelNumber("lab-long","4096","3000")
+          ];
+          assert.equal(inlineEvidence[0].boundaryExit,true);
+          await page.$eval("#scrub-inertia",(el,value)=>{
+            el.value=String(value);el.dispatchEvent(new Event("input",{bubbles:true}));
+          },inertiaBefore);
           assert.equal(await page.$eval('[data-range-stepper="lab-windows"] button',el=>el.disabled),true);
+          assert.equal(await page.$eval("#lab-windows-value",el=>el.disabled&&el.readOnly&&
+            getComputedStyle(el).userSelect==="none"),true,"inactive reference windows cannot be edited");
           await page.select("#lab-model","pv");
           await page.$eval("#lab-individual-periods",el=>{el.checked=true;el.dispatchEvent(new Event("change",{bubbles:true}));});
           await page.waitForFunction(()=>!document.querySelector('[data-range-stepper="lab-period-cycles"] button').disabled&&
@@ -784,6 +961,10 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           const previousPeriod=await page.$eval("#lab-period-cycles",el=>Number(el.value));
           await tapStep("lab-period-cycles",previousPeriod<5?"plus":"minus");
           assert.equal(await page.$eval("#lab-period-cycles-value",el=>Number(el.value)),2**(previousPeriod+(previousPeriod<5?1:-1)));
+          const periodValue=await page.$eval("#lab-period-cycles-value",el=>el.value);
+          inlineEvidence.push(await checkModelNumber("lab-period-cycles",periodValue==="4"?"8":"4","3"));
+          console.log("U05_MODEL_INLINE "+JSON.stringify({profile:profile.name,
+            fields:inlineEvidence,disabledWindows:true}));
           await page.evaluate(prior=>{
             document.getElementById("lab-model").value=prior.model;
             document.getElementById("lab-individual-periods").checked=prior.individual;
@@ -797,8 +978,8 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           "responsive-"+profile.name+"-settings.png"),fullPage:true});
         await tab("#settings-close");
         await page.waitForFunction(()=>!document.querySelector("#settings-dialog")?.open);
-        assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.237");
-        assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.237");
+        assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1234");
         // Exercise an actual two-contact gesture for an Android-like window,
         // not only the mobile-mode CSS. No hardware OS is implied.
         if(profile.name==="android-412"){

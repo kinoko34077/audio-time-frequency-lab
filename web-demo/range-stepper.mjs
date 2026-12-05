@@ -19,8 +19,9 @@ export function incrementCanonical(value,step,direction,min,max){
 /** One compact visual pair around a native range. The consumer may supply a
  * canonical step adapter (e.g. speed outside the visible rail). Otherwise the
  * existing native step lattice and input/change path remain authoritative.
+ * onAttempt runs for an accepted step action, even at a value boundary.
  */
-export function mountRangeStepButtons(slider,{onStep=null,delay=220,interval=80}={}){
+export function mountRangeStepButtons(slider,{onStep=null,onAttempt=()=>{},delay=220,interval=80}={}){
   if(slider?.type!=="range"||!slider.parentNode||!Number.isFinite(interval)||interval<=0)
     throw new TypeError("range and positive repeat interval required");
   const doc=slider.ownerDocument,view=doc.defaultView;
@@ -36,7 +37,11 @@ export function mountRangeStepButtons(slider,{onStep=null,delay=220,interval=80}
     slider.dispatchEvent(new view.Event("change",{bubbles:true}));
     return true;
   };
-  const step=direction=>available()&&(onStep?onStep(direction):stepNative(direction))!==false;
+  const step=direction=>{
+    if(!available())return false;
+    onAttempt(direction);
+    return (onStep?onStep(direction):stepNative(direction))!==false;
+  };
   const label=slider.getAttribute("aria-label")||slider.id;
   const buttons=[],controls=[];
   for(const direction of [-1,1]){

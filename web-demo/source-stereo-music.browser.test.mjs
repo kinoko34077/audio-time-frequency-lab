@@ -662,8 +662,8 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
         const latest=a.events.filter(e=>e.dir==="rx"&&e.type==="progress").at(-1);
         const status=document.querySelector("#granular-optin-status")?.dataset;
         return {phase:p,nodeCount:a.nodeCount,
-          requested:{speed:Number(document.querySelector("#granular-speed-value").value),
-            pitch:Number(document.querySelector("#granular-pitch-value").value),
+          requested:{speed:Number(document.querySelector("#granular-speed-value").dataset.canonicalValue),
+            pitch:Number(document.querySelector("#granular-pitch-value").dataset.canonicalValue),
             a:Number(document.querySelector("#player-loop-a").value),
             b:Number(document.querySelector("#player-loop-b").value),
             loop:document.querySelector("#player-loop-enabled").checked},
@@ -896,7 +896,7 @@ test("desktop ordinary model changes preserve audible pitch independently of spe
         Math.abs(Number(d.renderPitch)-pitch)<1e-6;
     },{timeout:15000},{route:routes[mode],speed,pitch});
     const edit=async(id,value)=>{
-      await page.click(id,{clickCount:2});await page.keyboard.down("Control");
+      await page.click(id);await page.click(id);await page.keyboard.down("Control");
       try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
       await page.keyboard.type(String(value));await page.keyboard.press("Enter");
       await page.keyboard.press("Tab");

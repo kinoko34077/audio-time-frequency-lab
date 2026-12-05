@@ -91,14 +91,14 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
     await setTune("#granular-pitch-value",3.5);
     await page.click("#granular-speed-label",{button:"right"});
     await page.click('#fw-unit-snap-menu [role="menuitem"]');
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"1");
-    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"3.5");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"1");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"3.5");
     await setTune("#granular-speed-value",-1.25);
     await page.focus("#granular-pitch-label");
     await page.keyboard.down("Shift");await page.keyboard.press("F10");await page.keyboard.up("Shift");
     await page.click('#fw-unit-snap-menu [role="menuitem"]');
-    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"0");
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.25");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"0");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.25");
     // The real-time test installs a silent sink on every destination.
     // A separate page runs ONLY an OfflineAudioContext, which never
     // reaches an audio device and is not subject to the real-time guard.
@@ -166,7 +166,7 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
       await page.waitForFunction(({speed,pitch,previousAppliedRevision})=>{
         const node=document.querySelector("#granular-optin-status");
         return node?.dataset.renderRunning==="true"&&
-          Number(document.querySelector("#granular-speed-value")?.value)===speed&&
+          Number(document.querySelector("#granular-speed-value")?.dataset.canonicalValue)===speed&&
           Number(node?.dataset.renderPitch)===pitch&&
           Number(node?.dataset.renderRevision)>previousAppliedRevision;
       },{timeout:20000},{speed:expectedSpeed,pitch:expectedPitch,
@@ -262,8 +262,8 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
     assert.ok(restored>1e-4,"restore must resume actual sound, not just change a label");
     assert.equal(await page.$eval("#player-volume",el=>el.value),"40");
     assert.equal(await page.$eval("#rt-telemetry",el=>Number(el.dataset.pcmNodeStarts)),nodeStarts);
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"0");
-    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"0");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1234");
     await setLevel(100);
     console.log("W12_OUTPUT_LEVEL "+JSON.stringify({exactLevel,quiet,silent,restored,nodeStarts,persisted}));
     await page.evaluate(()=>{
@@ -395,7 +395,7 @@ test("recorded piano main player: gesture/parameter receipts AND actual output P
     await page.mouse.move(2,2);await sleep(200);
     const hoverFinal=await page.evaluate(()=>({
       starts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts),
-      speed:document.querySelector("#granular-speed-value").value,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
       renderSpeed:Number(document.querySelector("#granular-optin-status").dataset.renderSpeed),
       running:document.querySelector("#granular-optin-status").dataset.renderRunning,
       commands:window.__scratchProtocol.filter(x=>["scrub","seek-window","speed"].includes(x.type))

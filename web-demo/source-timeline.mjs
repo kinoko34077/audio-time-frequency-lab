@@ -1,6 +1,7 @@
 /** #36 R1 pure source-time transport. Does not render sound or claim gaplessness.
  * A/B coordinates are original-source sample frames, independent of zoom/UI.
  */
+import {formatFixedDecimal} from "./parameter-units.mjs";
 export const SPEED_LIMIT=8;
 export const SPEED_RAIL_PRESETS=Object.freeze([1,2,4,8]);
 const finite=v=>typeof v==="number"&&Number.isFinite(v);
@@ -79,7 +80,7 @@ export function speedOnRail(speed,range){
 }
 export function formatPlaybackSpeed(speed,{editing=false}={}){
   const s=validatePlaybackSpeed(speed);
-  return editing?String(s):s.toFixed(2);
+  return editing?String(s):formatFixedDecimal(s);
 }
 /** Source time in frames; speed=0 freezes time but DOES NOT synthesize audio. */
 export function createSourceTimeline({

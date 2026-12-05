@@ -59,15 +59,20 @@ export function parseView(value,unit,{id,fromRail}={}){
  if(unit==="semitones"||unit==="cents")return semitonesToRatio(x/(unit==="cents"?100:1));
  return x;
 }
+/** Presentation only: keep trailing zeroes; never write rounding into DSP state. */
+export function formatFixedDecimal(value,digits=2){
+ if(!finite(value))throw RangeError("invalid canonical number");
+ return value.toFixed(digits);
+}
 export function formatView(value,unit,{id,toRail,digits=3}={}){
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
  if(!finite(value))throw RangeError("invalid canonical number");
  if(unit==="note")return hzToNoteCents(value,digits);
  if(unit==="percent"){
   if(typeof toRail!=="function")throw RangeError("percent needs slider scale");
-  return Number((100*toRail(value)).toFixed(digits));
+  return Number(formatFixedDecimal(100*toRail(value),digits));
  }
  if(unit==="semitones"||unit==="cents")
-  return Number((ratioToSemitones(value)*(unit==="cents"?100:1)).toFixed(digits));
- return Number(value.toFixed(digits));
+  return Number(formatFixedDecimal(ratioToSemitones(value)*(unit==="cents"?100:1),digits));
+ return Number(formatFixedDecimal(value,digits));
 }
