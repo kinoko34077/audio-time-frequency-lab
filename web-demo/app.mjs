@@ -1473,7 +1473,8 @@ function paintPlayhead(force=false){
   for(const [name,value] of [["aria-valuemax",String(Math.max(0,n-1))],
     ["aria-valuenow",String(clamp(Math.round(seconds*(state.decoded?.sampleRate||48000)),0,Math.max(0,n-1)))],
     ["aria-valuetext",time]])if(overview.getAttribute(name)!==value)overview.setAttribute(name,value);
-  $("#duration").textContent=fmtTime(length);
+  const durationLabel=$("#duration"),durationText=fmtTime(length);
+  if(durationLabel.textContent!==durationText)durationLabel.textContent=durationText;
   $("#playhead").style.left=(length?clamp(seconds/length,0,1)*100:0)+"%";
   detailWaveEditor?.refresh(force,seconds);
 }
