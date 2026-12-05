@@ -160,16 +160,19 @@ export function createPlayerWaveEditor({
       scheduledRefresh=0;refresh();
     });
   }
+  function resetDetailFailure(){
+    if(detailRetryTimer!==null)clearTimeout(detailRetryTimer);
+    detailRetryTimer=null;detailFailedKey=null;detailRetriedKey=null;
+  }
   function setSource(nextChannels,nextRate){
     source=nextChannels&&typeof nextChannels.read==='function'?
       nextChannels:null;
     channels=source?null:nextChannels;
-    if(detailRetryTimer!==null)clearTimeout(detailRetryTimer);
-    detailRetryTimer=null;
+    resetDetailFailure();
     detailBuckets.clear();detailLevels.clear();detailBuckets=new Map();
     detailBlockFrames=0;desiredDetailRange=null;detailUsesOverview=false;
     detailPending=null;
-    detailFailedKey=null;detailRetriedKey=null;detailRevision++;
+    detailRevision++;
     contentRevision++;
     signalNeedsFullPaint=true;signalDirtyRanges.clear();signalFrame=NaN;
     if(scheduledRefresh&&typeof cancelAnimationFrame==="function"){
@@ -322,7 +325,7 @@ export function createPlayerWaveEditor({
       // The prior raster may contain a coarser level. Repaint at the
       // current scale rather than stretch those pixels into visible blocks.
       signalNeedsFullPaint=true;
-      detailFailedKey=null;detailRetriedKey=null;
+      resetDetailFailure();
     }else if(!detailLevels.has(detailBlockFrames)){
       detailBuckets=new Map();detailLevels.set(detailBlockFrames,detailBuckets);
     }
@@ -338,7 +341,7 @@ export function createPlayerWaveEditor({
       // zoom-in. sampledPeak falls back to overview for wide pixels.
       desiredDetailRange=null;
       if(detailPending)detailRevision++;
-      detailFailedKey=null;detailRetriedKey=null;
+      resetDetailFailure();
       return;
     }
     // At high zoom, decode a bounded guard on both sides before it enters
@@ -351,7 +354,7 @@ export function createPlayerWaveEditor({
     if(detailFailedKey&&detailFailedKey!==key){
       // A different viewport can load again, so repaint any previously
       // unavailable strip with its now eligible temporary envelope.
-      detailFailedKey=null;detailRetriedKey=null;
+      resetDetailFailure();
     }
     desiredDetailRange={start:summaryStart,end:summaryEnd,blockFrames,
       readFrames,maxSummaryBins,key};
@@ -363,9 +366,7 @@ export function createPlayerWaveEditor({
       if(!detailBuckets.has(bucket)){complete=false;break;}
     }
     if(complete){
-      detailFailedKey=null;detailRetriedKey=null;
-      if(detailRetryTimer!==null)clearTimeout(detailRetryTimer);
-      detailRetryTimer=null;
+      resetDetailFailure();
       return;
     }
     const revision=detailRevision;
@@ -389,7 +390,7 @@ export function createPlayerWaveEditor({
           if(nextDistance<distance){bucket=candidate;distance=nextDistance;}
         }
         if(bucket<0){
-          detailFailedKey=null;detailRetriedKey=null;
+          resetDetailFailure();
           return;
         }
         const maxReadBuckets=Math.max(1,
@@ -476,7 +477,7 @@ export function createPlayerWaveEditor({
       const failedKey=activeKey;
       if(desiredDetailRange?.key!==failedKey){
         obsoleteRequestFailed=true;
-        detailFailedKey=null;detailRetriedKey=null;
+        resetDetailFailure();
         return;
       }
       detailFailedKey=failedKey;
@@ -758,7 +759,7 @@ export function createPlayerWaveEditor({
         }
       }
       const unavailable=detailUsesOverview?source?.overviewBuildComplete===true:
-        Boolean(detailFailedKey&&detailRetryTimer===null);
+        !previewAllowed();
       const availability=detailReady?"ready":unavailable?"unavailable":"loading";
       setAvailability(availability);
       const buffers=ensureSignalCanvases(width,height);
