@@ -637,6 +637,16 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
         const stepSelector=(id,side)=>'[data-range-stepper="'+id+'"] [data-range-step="'+side+'"]';
         const tapStep=async(id,side)=>{
           const selector=stepSelector(id,side);
+          // Bring the actual target into the scrollport before the one
+          // pointer sequence; do not retry or synthesize a successful step.
+          await page.$eval(selector,el=>el.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"}));
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+          const hit=await page.$eval(selector,el=>{
+            const r=el.getBoundingClientRect(),target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            return {hit:el.contains(target),target:target?.id||target?.className||target?.tagName,
+              disabled:el.disabled,rect:r.toJSON()};
+          });
+          assert.ok(hit.hit&&!hit.disabled,"step target must be reachable: "+id+" "+side+" "+JSON.stringify(hit));
           await (profile.touch?page.tap(selector):page.click(selector));
         };
         const readSpeed=()=>page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue);
@@ -825,8 +835,21 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           await tapStep("lab-short","plus");
           assert.equal(await page.$eval("#lab-short-value",el=>el.value),"2048");
           assert.equal(await page.$eval("#lab-long-value",el=>el.value),"4096");
+          // Record one real operation, including the range mutation and
+          // any cancel, so a missed action cannot be mislabeled a rounding bug.
+          await page.evaluate(()=>{
+            const rail=document.querySelector("#lab-long"),root=rail.parentElement;
+            window.__longStepTrace=[];
+            for(const type of ["pointerdown","pointerup","pointercancel","lostpointercapture","click","input","change"])
+              root.addEventListener(type,event=>window.__longStepTrace.push({
+                type,target:event.target.id||event.target.dataset.rangeStep,
+                value:rail.value,max:rail.max,disabled:rail.disabled,
+                display:document.querySelector("#lab-long-value").value
+              }),{capture:true});
+          });
           await tapStep("lab-long","plus");
-          assert.equal(await page.$eval("#lab-long-value",el=>el.value),"8192");
+          assert.equal(await page.$eval("#lab-long-value",el=>el.value),"8192",
+            "single long-window step: "+JSON.stringify(await page.evaluate(()=>window.__longStepTrace)));
           const checkModelNumber=async(id,edited,invalid,toRail=Math.log2)=>{
             const selector="#"+id+"-value";
             const snapshot=()=>page.$eval(selector,(el,id)=>({
