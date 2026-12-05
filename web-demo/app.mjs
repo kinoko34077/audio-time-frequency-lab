@@ -558,8 +558,9 @@ function bindDirectActivation(node,activate,isEditing=()=>false){
 function renderInlineNumber(input){
   const raw=input.dataset.canonicalValue??"";
   const digits=input.dataset.displayDigits;
-  input.value=raw===""?"":digits===undefined?raw:
+  const display=raw===""?"":digits===undefined?raw:
     formatFixedDecimal(Number(raw),Number(digits));
+  if(input.value!==display)input.value=display;
 }
 function syncInlineNumber(input,value){
   input.dataset.canonicalValue=value===null?"":String(value);
@@ -3261,9 +3262,21 @@ const labShort=$("#lab-short"),labLong=$("#lab-long"),labWindows=$("#lab-windows
 const labPeriod=$("#lab-period-cycles"),labPeriodField=$("#lab-period-cycles-field");
 const labShortValue=$("#lab-short-value"),labLongValue=$("#lab-long-value"),
   labWindowsValue=$("#lab-windows-value"),labPeriodValue=$("#lab-period-cycles-value");
-const syncLabInput=(input,value,disabled)=>{
-  input.disabled=disabled;syncInlineNumber(input,value);
-};
+// One window readout projection for both accepted settings and rail input.
+// Hidden outputs remain for the inherited/legacy compatibility contract.
+function renderLabWindowValues(short,long,windows,period){
+  for(const [slider,input,value,unit] of [
+    [labShort,labShortValue,short," samples"],
+    [labLong,labLongValue,long," samples"],
+    [labWindows,labWindowsValue,windows," 窓"],
+    [labPeriod,labPeriodValue,period,"周期"]
+  ]){
+    input.disabled=slider.disabled;
+    syncInlineNumber(input,value);
+    const output=$("#"+slider.id+"-output"),label=String(value)+unit;
+    if(output.textContent!==label)output.textContent=label;
+  }
+}
 const selectedPeriodCycles=()=>2**Number(labPeriod.value);
 function labStatusText(text){labStatus.textContent=text;}
 function labSettingsPending(applied){
@@ -3276,10 +3289,6 @@ function labSettingsPending(applied){
     applied.periodCycles!==lab.periodCycles));
 }
 function labRefresh(){
-  $("#lab-short-output").textContent=String(lab.shortFftSize)+" samples";
-  $("#lab-long-output").textContent=String(lab.longFftSize)+" samples";
-  $("#lab-windows-output").textContent=String(lab.referenceWindows)+" 窓";
-  $("#lab-period-cycles-output").textContent=String(lab.periodCycles)+"周期";
   labPeriodField.hidden=!lab.individual||isPCMModel(lab.mode);
   labPeriod.disabled=!lab.individual||isPCMModel(lab.mode);
   // The PV+period-joint research combination remains selectable; it uses
@@ -3294,10 +3303,8 @@ function labRefresh(){
     (isPCMModel(lab.mode)&&lab.mode!=="dual"&&lab.mode!=="live");
   labWindows.disabled=lab.mode==="live"||isPCMModel(lab.mode)||lab.individual;
   labLong.max=lab.mode==="live"?"12":"13";
-  syncLabInput(labShortValue,lab.shortFftSize,labShort.disabled);
-  syncLabInput(labLongValue,lab.longFftSize,labLong.disabled);
-  syncLabInput(labWindowsValue,lab.referenceWindows,labWindows.disabled);
-  syncLabInput(labPeriodValue,lab.periodCycles,labPeriod.disabled);
+  renderLabWindowValues(lab.shortFftSize,lab.longFftSize,
+    lab.referenceWindows,lab.periodCycles);
   $("#lab-window-note").textContent=lab.mode==="spectral"?
     "窓サイズと個別波長設定は使いません。":
     lab.mode==="pv"&&!lab.individual?
@@ -3510,13 +3517,7 @@ async function labSettingsChanged(changedControl=null){
 function liveSliderValue(){
   const short=2**Number(labShort.value),long=2**Number(labLong.value),
     windows=Number(labWindows.value),period=selectedPeriodCycles();
-  $("#lab-short-output").textContent=String(short)+" samples";
-  $("#lab-long-output").textContent=String(long)+" samples";
-  $("#lab-windows-output").textContent=String(windows)+" 窓";
-  $("#lab-period-cycles-output").textContent=String(period)+"周期";
-  for(const [field,value] of [[labShortValue,short],[labLongValue,long],
-    [labWindowsValue,windows],[labPeriodValue,period]])
-    syncInlineNumber(field,value);
+  renderLabWindowValues(short,long,windows,period);
 }
 [labShort,labLong,labWindows,labPeriod].forEach(node=>node.addEventListener("input",liveSliderValue));
 [labShort,labLong,labWindows,labPeriod].forEach(node=>mountRangeStepButtons(node));

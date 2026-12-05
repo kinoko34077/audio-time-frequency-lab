@@ -1598,13 +1598,14 @@ body.model-lab:not([data-legacy-tools="1"]) .player-tune-control .inline-number 
   height:32px;min-height:32px;width:100%;min-width:0;max-width:100%;
   box-sizing:border-box;justify-self:end
 }
-@media(max-width:650px){
-  body.model-lab:not([data-legacy-tools="1"]) #audio-lab .model-extra-grid{
-    grid-template-columns:minmax(0,1fr)
-  }
-  body.model-lab:not([data-legacy-tools="1"]) #audio-lab .model-extra-grid>.lab-field:first-child{
-    grid-column:auto
-  }
+/* The ordinary settings dialog is capped at 720px, including on desktop.
+   Every label/rail/value row needs the full available width. Do not nest
+   three such rows in three narrow columns. Keep the legacy grid separate. */
+body.model-lab:not([data-legacy-tools="1"]) #audio-lab .model-extra-grid{
+  grid-template-columns:minmax(0,1fr)
+}
+body.model-lab:not([data-legacy-tools="1"]) #audio-lab .model-extra-grid>.lab-field:first-child{
+  grid-column:auto
 }
 
 #shared-transport #play-main svg[data-transport-icon]{

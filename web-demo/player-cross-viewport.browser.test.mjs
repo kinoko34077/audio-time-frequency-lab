@@ -770,11 +770,21 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             };
             window.__u14Record=record;record();el.addEventListener("input",record);
           });
+          // Coordinate-based native touch must start on the visible range,
+          // after dialog scrolling/recentering has actually settled.
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
           const rect=await page.$eval(rail,el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};});
           const touch=await page.createCDPSession();
           try{
             const point=fraction=>({x:Math.round(rect.x+rect.w*fraction),y:Math.round(rect.y+rect.h/2),id:1});
-            await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point(.31)]});
+            const start=point(.31);
+            const hit=await page.evaluate(({x,y})=>{
+              const target=document.elementFromPoint(x,y);
+              return {id:target?.id,tag:target?.tagName,
+                viewport:[visualViewport.width,visualViewport.height,visualViewport.offsetLeft,visualViewport.offsetTop]};
+            },start);
+            assert.equal(hit.id,"scrub-inertia","native touch start must hit the rail: "+JSON.stringify(hit));
+            await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[start]});
             for(const fraction of [.26,.36,.29,.40,.25,.42,.30,.39]){
               await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point(fraction)]});
               await new Promise(resolve=>setTimeout(resolve,45));
@@ -826,14 +836,17 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             const read=()=>[rail,root.firstElementChild,root.lastElementChild].map(el=>{
               const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
             }).flat();
+            const value=root.parentElement.querySelector(".inline-number").getBoundingClientRect();
+            const railBox=root.getBoundingClientRect();
+            const disjoint=railBox.right<=value.left+.25&&rail.getBoundingClientRect().width>0;
             const saved=rail.value,values=[rail.min,rail.max,saved,rail.min,rail.max,saved];
             const samples=values.map(value=>{
               rail.value=value;rail.dispatchEvent(new Event("input",{bubbles:true}));return read();
             });
-            return {id,drift:Math.max(...samples.flatMap(row=>row.map((v,i)=>Math.abs(v-samples[0][i]))))};
+            return {id,disjoint,drift:Math.max(...samples.flatMap(row=>row.map((v,i)=>Math.abs(v-samples[0][i]))))};
           }),ids);
           const modelGeometry=await stableModelRails(["lab-short","lab-long","lab-windows"]);
-          assert.ok(modelGeometry.every(r=>r.drift<=.25),"advanced rail digit stability: "+JSON.stringify(modelGeometry));
+          assert.ok(modelGeometry.every(r=>r.disjoint&&r.drift<=.25),"advanced rail hit target clearance and digit stability: "+JSON.stringify(modelGeometry));
           await tapStep("lab-short","plus");
           assert.equal(await page.$eval("#lab-short-value",el=>el.value),"1024");
           await tapStep("lab-short","plus");
