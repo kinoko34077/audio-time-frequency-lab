@@ -611,7 +611,9 @@ export function createPlayerWaveEditor({
     if(toX<=fromX)return;
     context.save();
     context.beginPath();context.rect(fromX,0,toX-fromX,height);context.clip();
-    context.clearRect(fromX,0,toX-fromX,height);
+    // The visible canvas already contains the composited background/grid.
+    // Only an independently cached signal raster needs its dirty strip cleared.
+    if(context.canvas!==canvas)context.clearRect(fromX,0,toX-fromX,height);
     if(sampleMode(width,ratio)){
       drawExactSamples(context,width,height,c,ratio);
       context.restore();return;
