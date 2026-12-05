@@ -915,13 +915,36 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             const restored=await edit(initial.value,"Enter");
             assert.equal(restored.value,initial.value,id+" restore fixture");
             assert.equal(restored.rail,initial.rail,id+" restored canonical rail");
-            return {id,cancel:true,commit:true,invalidRejected:true};
+            const railMax=await page.$eval("#"+id,el=>el.max);
+            let boundaryExit=false;
+            if(initial.rail===railMax){
+              await activate();
+              await page.keyboard.down("Control");
+              try{await page.keyboard.press("a");}finally{await page.keyboard.up("Control");}
+              await page.keyboard.type(edited);
+              // At a clamped endpoint the step emits no input/change, but
+              // the explicit step operation must still cancel the draft.
+              await tapStep(id,"plus");
+              const boundary=await snapshot();
+              assert.equal(boundary.readOnly,true,id+" bound step ends editing");
+              assert.equal(boundary.value,initial.value,id+" bound step discards draft");
+              assert.equal(boundary.rail,initial.rail,id+" bound step cannot change value");
+              boundaryExit=true;
+            }
+            return {id,cancel:true,commit:true,invalidRejected:true,boundaryExit};
           };
+          await page.$eval("#scrub-inertia",el=>{
+            el.value=el.max;el.dispatchEvent(new Event("input",{bubbles:true}));
+          });
           const inlineEvidence=[
-            await checkModelNumber("scrub-inertia",inertiaBefore===100?"200":"100","155",Number),
+            await checkModelNumber("scrub-inertia","100","155",Number),
             await checkModelNumber("lab-short","256","300"),
             await checkModelNumber("lab-long","4096","3000")
           ];
+          assert.equal(inlineEvidence[0].boundaryExit,true);
+          await page.$eval("#scrub-inertia",(el,value)=>{
+            el.value=String(value);el.dispatchEvent(new Event("input",{bubbles:true}));
+          },inertiaBefore);
           assert.equal(await page.$eval('[data-range-stepper="lab-windows"] button',el=>el.disabled),true);
           assert.equal(await page.$eval("#lab-windows-value",el=>el.disabled&&el.readOnly&&
             getComputedStyle(el).userSelect==="none"),true,"inactive reference windows cannot be edited");

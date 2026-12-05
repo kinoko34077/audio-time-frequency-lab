@@ -462,10 +462,9 @@ if(PLAYER_GRANULAR_AVAILABLE){
   for(const k of ["speed","pitch"]){
     const slider=$("#granular-"+k),input=$("#granular-"+k+"-value");
     slider.addEventListener("input",()=>editGranular(k,slider.value));
-    mountRangeStepButtons(slider,{onStep:direction=>{
+    mountInlineRangeStepper(slider,{onStep:direction=>{
       // Fine steps operate on the accepted precise value, not the clamped
       // rail proxy. The visible range is presentation-only (U05).
-      finishInlineNumber(input,false);
       const before=granular[k],limit=k==="speed"?8:12;
       const next=incrementCanonical(before,Number(slider.step),direction,-limit,limit);
       if(Object.is(before,next))return false;
@@ -568,6 +567,11 @@ function syncInlineNumber(input,value){
     input.readOnly=true;input.setCustomValidity("");
   }
   if(input.readOnly)renderInlineNumber(input);
+}
+function mountInlineRangeStepper(slider,options={}){
+  const input=document.getElementById(slider.id+"-value");
+  return mountRangeStepButtons(slider,{...options,
+    onAttempt:()=>finishInlineNumber(input,false)});
 }
 function finishInlineNumber(input,commit){
   if(input.readOnly)return;
@@ -2864,7 +2868,7 @@ scrubInertiaInput.value=String(scrubInertia);
 updateScrubInertia(scrubInertia);
 scrubInertiaInput.addEventListener("input",()=>updateScrubInertia());
 scrubInertiaOutput.addEventListener("change",()=>updateScrubInertia(scrubInertiaOutput.value));
-mountRangeStepButtons(scrubInertiaInput);
+mountInlineRangeStepper(scrubInertiaInput);
 controls.dry.addEventListener("click",()=>{
   state.processingRecovery=null;
   void play("dry");
@@ -3520,7 +3524,7 @@ function liveSliderValue(){
   renderLabWindowValues(short,long,windows,period);
 }
 [labShort,labLong,labWindows,labPeriod].forEach(node=>node.addEventListener("input",liveSliderValue));
-[labShort,labLong,labWindows,labPeriod].forEach(node=>mountRangeStepButtons(node));
+[labShort,labLong,labWindows,labPeriod].forEach(node=>mountInlineRangeStepper(node));
 for(const [input,slider,allowed,toSlider] of [
   [labShortValue,labShort,[256,512,1024,2048],value=>Math.log2(value)],
   [labLongValue,labLong,[1024,2048,4096,8192],value=>Math.log2(value)],
