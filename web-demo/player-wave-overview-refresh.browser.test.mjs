@@ -225,6 +225,21 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
     assert.ok(edgeWaveformFrames.every(frame=>frame.signal>=frame.source*.8),
       "the recorded source segment remains visible on every sampled playback frame: "+
       JSON.stringify(edgeWaveformFrames));
+    const idleLabels=await page.evaluate(async()=>{
+      const labels=["duration","wave-zoom-label"].map(id=>document.getElementById(id));
+      const before=labels.map(label=>label.textContent);
+      const counts=[0,0];
+      const observer=new MutationObserver(records=>{
+        for(const record of records)counts[labels.indexOf(record.target)]++;
+      });
+      try{
+        for(const label of labels)observer.observe(label,{childList:true});
+        for(let i=0;i<120;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+        return {before,after:labels.map(label=>label.textContent),counts};
+      }finally{observer.disconnect();}
+    });
+    assert.deepEqual(idleLabels.after,idleLabels.before,"paused labels remain unchanged");
+    assert.deepEqual(idleLabels.counts,[0,0],"do not rewrite unchanged duration or zoom labels");
     await page.focus("#wave-detail");
     assert.equal(await page.evaluate(()=>document.activeElement?.id),"wave-detail",
       "the detailed waveform receives keyboard navigation");
@@ -256,13 +271,15 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
       const node=tag=>wrap.appendChild(document.createElement(tag));
       const canvas=node("canvas");
       canvas.style.cssText="display:block;width:320px;height:120px";
-      let position=30,release;
-      const gate=new Promise(resolve=>{release=resolve;});
+      let position=30,release,failAfterFirst=false,reads=0;
+      let gate=new Promise(resolve=>{release=resolve;});
       const sourceFrames=48000*60;
       const source={sourceFrames,channelCount:1,maxReadFrames:32768,
         overviewPeaks:Array.from({length:96},()=>[-.6,.6]),
         async read(startFrame,count){
-          await gate;
+          if(failAfterFirst){
+            if(++reads>1)throw Error("terminal test PCM failure");
+          }else await gate;
           return {startFrame,channels:[new Float32Array(count).fill(.2)]};
         }};
       const editor=createPlayerWaveEditor({canvas,wrap,overviewSelection:node("span"),
@@ -291,19 +308,38 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
         position+=.25;editor.refresh();
         const moved=measure();
         release();
-        const deadline=performance.now()+5000;
-        while(wrap.dataset.waveformAvailability!=="ready"&&performance.now()<deadline)
-          await new Promise(resolve=>requestAnimationFrame(resolve));
-        const ready=measure();
+        const waitForAvailability=async(value)=>{
+          const deadline=performance.now()+5000;
+          while(wrap.dataset.waveformAvailability!==value&&performance.now()<deadline)
+            await new Promise(resolve=>requestAnimationFrame(resolve));
+          if(wrap.dataset.waveformAvailability!==value)throw Error("expected waveform "+value);
+        };
         const image=()=>canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
-        const incremental=image();
-        editor.refresh(true);
-        const full=image();
-        let differentPixels=0;
-        for(let i=0;i<full.length;i+=4)
-          if(incremental[i]!==full[i]||incremental[i+1]!==full[i+1]||
-             incremental[i+2]!==full[i+2]||incremental[i+3]!==full[i+3])differentPixels++;
-        return {initial,moved,ready,differentPixels};
+        const compareFullPaint=()=>{
+          const incremental=image();
+          editor.refresh(true);
+          const full=image();
+          let differentPixels=0;
+          for(let i=0;i<full.length;i+=4)
+            if(incremental[i]!==full[i]||incremental[i+1]!==full[i+1]||
+               incremental[i+2]!==full[i+2]||incremental[i+3]!==full[i+3])differentPixels++;
+          return differentPixels;
+        };
+        await waitForAvailability("ready");
+        const ready=measure(),differentPixels=compareFullPaint();
+        // A partial detail read can leave dirty ranges in the shifted raster
+        // when the next read fails. Clear stale preview even in that case.
+        position=30;reads=0;failAfterFirst=true;
+        editor.setSource(source,48000);
+        await waitForAvailability("unavailable");
+        const failed=measure(),failureDiff=compareFullPaint();
+        failAfterFirst=false;
+        gate=new Promise(resolve=>{release=resolve;});
+        position+=1.2;editor.refresh();
+        const resumed=measure(),resumeDiff=compareFullPaint();
+        release();await waitForAvailability("ready");
+        const recovered=measure();
+        return {initial,moved,ready,differentPixels,failed,failureDiff,resumed,resumeDiff,recovered};
       }finally{release();editor.setSource(null,48000);wrap.remove();}
     });
     assert.equal(preview.initial.availability,"loading");
@@ -318,6 +354,15 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
       "arriving exact peaks replace the preview at the same source time: "+JSON.stringify(preview));
     assert.equal(preview.differentPixels,0,
       "incremental precise raster must match full redraw, including clipped edges: "+JSON.stringify(preview));
+    assert.equal(preview.failed.availability,"unavailable");
+    assert.equal(preview.failed.coarseColumns,0,"terminal failure clears pending raster pixels");
+    assert.equal(preview.failureDiff,0,"failed raster matches full repaint");
+    assert.equal(preview.resumed.availability,"loading");
+    assert.ok(preview.resumed.coarseColumns>=.7*(preview.resumed.width-8),
+      "new viewport restores pending measured overview");
+    assert.equal(preview.resumeDiff,0,"restored raster matches full repaint");
+    assert.equal(preview.recovered.availability,"ready");
+    assert.equal(preview.recovered.coarseColumns,0,"recovery replaces all pending pixels");
     console.log("WAVE_TEMPORARY_PREVIEW",JSON.stringify(preview));
   }finally{
     await cleanupTestProcesses(browser,[server],"waveform overview browser server");
