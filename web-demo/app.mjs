@@ -514,9 +514,16 @@ if(PLAYER_GRANULAR_AVAILABLE){
 // One double-activation owner: pointer events qualify the two taps; the
 // trusted click performs writable focus synchronously (mobile keyboard).
 // Native dblclick is not another activation path.
+let directTapCandidate=null;
+document.addEventListener("pointerdown",event=>{
+  if(directTapCandidate&&!directTapCandidate.node.contains(event.target))directTapCandidate=null;
+},true);
 function bindDirectActivation(node,activate,isEditing=()=>false){
-  let first=null,pressed=null,ready=false;
-  const clear=()=>{first=null;pressed=null;ready=false;};
+  let pressed=null,ready=false;
+  const clear=()=>{
+    if(directTapCandidate?.node===node)directTapCandidate=null;
+    pressed=null;ready=false;
+  };
   node.addEventListener("pointerdown",event=>{
     ready=false;
     if(event.button!==0||isEditing()){clear();return;}
@@ -530,9 +537,10 @@ function bindDirectActivation(node,activate,isEditing=()=>false){
     if(now-p.at>350||Math.hypot(event.clientX-p.x,event.clientY-p.y)>10){
       clear();return;
     }
-    if(first&&now-first.at<=450&&Math.hypot(event.clientX-first.x,event.clientY-first.y)<=18){
-      first=null;ready=true;
-    }else first={x:event.clientX,y:event.clientY,at:now};
+    const first=directTapCandidate;
+    if(first?.node===node&&now-first.at<=450&&Math.hypot(event.clientX-first.x,event.clientY-first.y)<=18){
+      directTapCandidate=null;ready=true;
+    }else directTapCandidate={node,x:event.clientX,y:event.clientY,at:now};
   });
   node.addEventListener("click",event=>{
     if(!ready||event.button!==0||isEditing())return;

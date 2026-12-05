@@ -437,6 +437,10 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
           // direct DOM mutation. Verify typed values and canonical slider.
           if(profile.touch)await page.tap(selector);else await page.click(selector);
           assert.equal(await page.$eval(selector,el=>el.readOnly),true,kind+" single activation stays readonly");
+          const interrupt="#granular-"+(kind==="speed"?"pitch":"speed")+"-label";
+          if(profile.touch){await page.tap(interrupt);await page.tap(selector);}
+          else{await page.click(interrupt);await page.click(selector);}
+          assert.equal(await page.$eval(selector,el=>el.readOnly),true,kind+" interrupted single taps cannot activate");
           if(profile.touch)await page.tap(selector);else await page.click(selector);
           assert.equal(await page.$eval(selector,el=>!el.readOnly&&document.activeElement===el),true,kind+" double activation");
           assert.equal(await page.$eval(selector,el=>getComputedStyle(el).userSelect),"text");
