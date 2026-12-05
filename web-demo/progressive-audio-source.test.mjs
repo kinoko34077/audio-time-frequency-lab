@@ -176,3 +176,21 @@ test('empty source is still rejected and disposed',async()=>{
     {media:harness.media}),/音声の長さ・チャンネル情報/);
   assert.equal(harness.isDisposed(),true);
 });
+
+
+test('preempting a queued decoder before its first microtask rejects only its caller',async()=>{
+  const harness=mockMedia({frames:8192});
+  const source=await createProgressiveAudioSource({name:'preempt.wav'},
+    {media:harness.media,windowFrames:1024,maxConcurrentDecodes:1});
+  try{
+    const low=source.read(0,1024,{priority:'waveform'});
+    const rejected=assert.rejects(low,/PCM window decode aborted/);
+    const high=source.read(4096,1024,{priority:'scrub'});
+    await rejected;
+    const pcm=await high;
+    assert.equal(pcm.channels[0][0],.5);
+    assert.equal(pcm.channels[1][0],2.5);
+    // Let the runner detect an unhandled rejection in the original decoder.
+    await new Promise(resolve=>setImmediate(resolve));
+  }finally{source.dispose();}
+});

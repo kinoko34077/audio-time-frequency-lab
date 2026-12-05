@@ -1,4 +1,5 @@
 {
+  "publicBaseUrl": "https://kinoko34077.github.io/audio-time-frequency-lab/",
   "apps": [
     {
       "entry": "index.html",
