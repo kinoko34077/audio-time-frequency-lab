@@ -3,12 +3,10 @@ import assert from "node:assert/strict";
 import {createPlayerWaveEditor,sourceRulerTicks} from "./player-wave-editor.mjs";
 
 function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],guideLabels=[]){
-  let lastPoint=null,fullClears=0,signalClip=false;
+  let lastPoint=null,fullClears=0;
   return new Proxy({}, {get:(target,key)=>{
-    if(key==="clip")return ()=>{signalClip=true;};
-    if(key==="restore")return ()=>{signalClip=false;};
     if(key==="clearRect")return (x,_y,width)=>{
-      if(x<=0&&width>=getWidth()){segments.length=0;if(!signalClip){guides.length=0;guideLabels.length=0;}fullClears++;}
+      if(x<=0&&width>=getWidth()){segments.length=0;guides.length=0;guideLabels.length=0;fullClears++;}
       else for(let i=segments.length-1;i>=0;i--)
         if(segments[i].x>=x&&segments[i].x<x+width)segments.splice(i,1);
       for(let i=previewRects.length-1;i>=0;i--)
@@ -47,6 +45,7 @@ function makeEditor(source,position=.5,callbacks={}){
     getContext:()=>context,getBoundingClientRect:()=>({left:0,width:320}),
     setAttribute:noop,hasPointerCapture:()=>false,releasePointerCapture:noop,
     setPointerCapture:noop};
+  context.canvas=canvas;
   const node=()=>{
     const handlers=new Map();
     return {hidden:false,style:{},textContent:"",
