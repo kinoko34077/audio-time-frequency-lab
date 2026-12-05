@@ -136,7 +136,8 @@ export function createSourcePCMRenderer({
   }
   // Synthesizers own their audio, never the source clock, source-window cache,
   // neutral identity transition, missing-frame telemetry, or EOF semantics.
-  function renderSynthesized(output,engine,invalidMessage,sourceFrameAt=null){
+  let transitionPCM=null;
+  function renderSynthesized(output,engine,invalidMessage,sourceFrameAt=null,replacement=null){
     if(!engine||typeof engine.render!=="function")
       throw RangeError(invalidMessage);
     const state=timeline.state;
@@ -144,13 +145,16 @@ export function createSourcePCMRenderer({
       for(const channel of output)channel.fill(0);
       firstMissingFrame=null;
       renderedFrames+=output[0].length;
-      return 0;
+      return replacement?{missing:0,switched:true}:0;
     }
     const direct=directWanted(state,engine.state.pitchSemitones);
-    let synthesisMisses=0;
+    let synthesisMisses=0,switched=false,candidateMissing=null,candidateError=null;
     if(direct&&(neutralBlend===null||neutralBlend===1)){
       for(const channel of output)channel.fill(0);
       firstMissingFrame=null;synthSkipped=true;
+      // The shared original PCM is already the complete output. Changing
+      // its future DSP requires no old/new synthesis or crossfade.
+      switched=Boolean(replacement);
     }else{
       // The outer raw/synth crossfade owns this boundary. An engine fade
       // from stale (or never-rendered) samples would attenuate it twice.
@@ -160,6 +164,30 @@ export function createSourcePCMRenderer({
         engine.render(output,state,readFrame,sourceFrames);
       firstMissingFrame=result.firstMissingFrame;
       synthesisMisses=result.missingFrames;
+      if(replacement){
+        // Reuse one bounded scratch block; the two engines see exactly
+        // the same immutable source state. Only this owner advances time.
+        if(!transitionPCM||transitionPCM[0].length!==output[0].length)
+          transitionPCM=output.map(ch=>new Float32Array(ch.length));
+        try{
+          const next=replacement.render(transitionPCM,state,readFrame,
+            sourceFrames,timeline.sourceFrameAt);
+          if(next.missingFrames===0){
+            for(let ch=0;ch<output.length;ch++)
+              for(let i=0;i<output[ch].length;i++){
+                const mix=synthesisMisses?1:(i+1)/output[ch].length;
+                output[ch][i]=output[ch][i]*(1-mix)+transitionPCM[ch][i]*mix;
+              }
+            firstMissingFrame=next.firstMissingFrame;
+            synthesisMisses=0;switched=true;
+          }else{
+            candidateMissing=next.firstMissingFrame;
+            replacement.reset({transition:false});
+          }
+        }catch(error){
+          candidateError=error?.message||String(error);
+        }
+      }
     }
     const identityMisses=blendNeutralPCM(output,state,direct);
     const misses=identityOnlyRaw?identityMisses:
@@ -168,9 +196,13 @@ export function createSourcePCMRenderer({
     renderedFrames+=output[0].length;
     timeline.advance(output[0].length);
     rememberLastAudible(output);
-    return misses;
+    return replacement?{missing:misses,switched,candidateMissing,candidateError}:misses;
   }
   const api={
+    renderModelTransition(output,oldEngine,newEngine){
+      return renderSynthesized(output,oldEngine,"invalid model transition",
+        timeline.sourceFrameAt,newEngine);
+    },
     timeline,beginOutputTransition,
     get rateLinked(){return rateLinked;},
     get directPCM(){return identityOnlyRaw;},

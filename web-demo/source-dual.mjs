@@ -104,6 +104,10 @@ export function createDualTimePitch({
     return bestScore>.12?best:0;
   }
   return {
+    // Keep the long carrier's original PCM analysis halo visible to the
+    // shared cache. This also covers the shorter onset detector's context.
+    // The short WSOLA's wrapped grain/correlation context remains separate.
+    sourceContext:pv.sourceContext,
     get state(){return {algorithm:"dual-onset-wsola-pv",
       shortAlgorithm:wsola.state.algorithm,longAlgorithm:pv.state.algorithm,
       pitchSemitones:pitch,pitchRevision:revision,

@@ -26,23 +26,8 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
     this.processingMode=mode;
     this.workerGeneration=0;
     this.workerPitchSemitones=props.pitchSemitones??0;
-    const synthConfig={
-      sourceSampleRate:props.sourceSampleRate,outputSampleRate:sampleRate,
-      channelCount:props.channelCount,pitchSemitones:props.pitchSemitones??0
-    };
-    this.synth=mode==="live"?null:
-      mode==="dual"?createDualTimePitch({
-        ...synthConfig,shortFrames:props.dualShortFrames??512,
-        longFrames:props.dualLongFrames??2048
-      }):
-      mode==="am"?createAmTimePitch(synthConfig):
-      mode==="pv"?createSpectralTimePitch({...synthConfig,phaseLock:true}):
-      mode==="spectral"?createSpectralTimePitch(synthConfig):
-      mode==="wsola"?createWsolaTimePitch({
-        ...synthConfig,grainFrames:props.wsolaWindowFrames??1024,
-        hopFrames:(props.wsolaWindowFrames??1024)/4
-      }):
-      mode==="granular"?createGranularTimePitch(synthConfig):null;
+    this.synth=this.makeSynth(mode,props);
+    this.modelSwitch=null;
     // Retain the old Granular diagnostic view for existing protocol tests
     // and third-party scripts; STFT remains a distinct selected renderer.
     this.granular=mode==="granular"?this.synth:null;
@@ -60,6 +45,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           this.running=false;
           this.disposed=true;
           this.synth?.dispose?.();
+          this.modelSwitch?.synth.dispose?.();this.modelSwitch=null;
           this.pendingRequest=null;
           this.renderPending=null;
           this.port.close();
@@ -173,18 +159,28 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           try{
             if(this.processingMode!=="live"||this.synth)
               throw Error("unexpected Rust source-time initialization");
-            this.synth=createRustTimePitch({
-              wasmBytes:m.wasmBytes,rustSettings:m.rustSettings,
-              sourceSampleRate:this.sourceSampleRate,
-              outputSampleRate:sampleRate,
-              channelCount:this.channelCount,
-              pitchSemitones:this.initialPitchSemitones
-            });
+            this.synth=this.makeSynth("live",{...m,
+              pitchSemitones:this.initialPitchSemitones});
             this.port.postMessage({type:"rust-ready"});
           }catch(error){
             this.port.postMessage({type:"rust-error",
               message:error?.message||String(error)});
           }
+          return;
+        }
+        if(m.type==="model-cancel"){
+          if(this.modelSwitch?.requestId===m.requestId)this.cancelModelSwitch();
+          return;
+        }
+        if(m.type==="model-select"){
+          if(!this.synth||!["pv","spectral","granular","wsola","dual","am","live"].includes(m.mode))
+            throw RangeError("model selection requires a continuous PCM synth");
+          this.cancelModelSwitch();
+          const next=this.makeSynth(m.mode,{...m,pitchSemitones:this.synth.state.pitchSemitones});
+          if(!next)throw Error("new synth unavailable");
+          this.modelSwitch={synth:next,mode:m.mode,requestId:m.requestId,waitFrame:null};
+          if(!this.running||this.renderer.timeline.state.ended)
+            this.commitModelSwitch(this.renderer.timeline.state);
           return;
         }
         if(m.type==="refill-cancelled"){
@@ -209,6 +205,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           this.renderer.beginOutputTransition();
           const st=this.renderer.timeline.seek(m.frame);
           this.synth?.reset();
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
           this.pendingRequest=null;
           this.queueRenderReceipt(m.requestId,st);
           this.port.postMessage({type:"command-accepted",
@@ -239,6 +236,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             throw RangeError("scratch source window missing");
           const previous=t.state.sourceFrame;
           const st=t.scrub(m.frame,m.speed);
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
           // Ordinary near-sample scrubs must stay responsive. A large jump
           // has no continuous source PCM phase to splice directly.
           if(Math.abs(st.sourceFrame-previous)>128)
@@ -264,6 +262,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           const st=this.renderer.applyLoopConfiguration(
             m.a,m.b,m.enabled,m.endpoints
           );
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
           const preserve=(this.processingMode==="pv"||this.processingMode==="spectral")&&
             st.sourceFrame===previousFrame;
           if(!preserve){
@@ -290,7 +289,10 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
         const previousSpeed=t.state.speed;
         switch(m.op){
           case "play":this.running=true;break;
-          case "pause":this.running=false;break;
+          case "pause":
+            this.running=false;
+            if(this.modelSwitch)this.commitModelSwitch(t.state);
+            break;
           case "seek":
             if(this.processingMode==="worker")
               throw Error("legacy Worker seeks must reset the Worker generation");
@@ -317,6 +319,7 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
             if(!this.synth)
               throw RangeError("independent pitch requires spectral or granular mode");
             this.synth.setPitch(m.semitones);
+            this.modelSwitch?.synth.setPitch(m.semitones);
             break;
           case "bounds":
             if(this.processingMode==="worker")
@@ -338,7 +341,10 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
         const refillInvalidated=m.op==="seek"||m.op==="bounds"||
           m.op==="loop"||m.op==="pitch"||m.op==="rate-link"||
           (m.op==="speed"&&Math.sign(previousSpeed)!==Math.sign(t.state.speed));
-        if(refillInvalidated)this.pendingRequest=null;
+        if(refillInvalidated){
+          this.pendingRequest=null;
+          if(this.modelSwitch)this.modelSwitch.waitFrame=null;
+        }
         const st=t.state;
         this.queueRenderReceipt(m.requestId,st);
         this.port.postMessage({type:"command-accepted",requestId:m.requestId,op:m.op,
@@ -352,6 +358,43 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
           message:error?.message||String(error)});
       }
     };
+  }
+  makeSynth(mode,props){
+    const synthConfig={
+      sourceSampleRate:this.sourceSampleRate,outputSampleRate:sampleRate,
+      channelCount:this.channelCount,pitchSemitones:props.pitchSemitones??0
+    };
+    return mode==="live"?((props.wasmModule||props.wasmBytes)?createRustTimePitch({...synthConfig,wasmModule:props.wasmModule,wasmBytes:props.wasmBytes,rustSettings:props.rustSettings}):null):
+      mode==="dual"?createDualTimePitch({
+        ...synthConfig,shortFrames:props.dualShortFrames??512,
+        longFrames:props.dualLongFrames??2048
+      }):
+      mode==="am"?createAmTimePitch(synthConfig):
+      mode==="pv"?createSpectralTimePitch({...synthConfig,phaseLock:true}):
+      mode==="spectral"?createSpectralTimePitch(synthConfig):
+      mode==="wsola"?createWsolaTimePitch({
+        ...synthConfig,grainFrames:props.wsolaWindowFrames??1024,
+        hopFrames:(props.wsolaWindowFrames??1024)/4
+      }):
+      mode==="granular"?createGranularTimePitch(synthConfig):null;
+  }
+  cancelModelSwitch(){
+    const prior=this.modelSwitch;
+    if(!prior)return;
+    this.modelSwitch=null;prior.synth.dispose?.();
+    this.port.postMessage({type:"command-accepted",op:"model",requestId:prior.requestId,
+      stale:true,processingMode:this.processingMode,refillInvalidated:false});
+  }
+  commitModelSwitch(state){
+    const change=this.modelSwitch;
+    this.modelSwitch=null;
+    this.synth?.dispose?.();this.synth=change.synth;
+    this.processingMode=change.mode;
+    this.granular=change.mode==="granular"?this.synth:null;
+    this.queueRenderReceipt(change.requestId,state);
+    this.port.postMessage({type:"command-accepted",op:"model",requestId:change.requestId,
+      processingMode:this.processingMode,sourceFrame:state.sourceFrame,
+      revision:state.revision,refillInvalidated:false});
   }
   queueRenderReceipt(requestId,state){
     // A command accepted by the message handler may never reach an output
@@ -408,7 +451,20 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       this.emitRenderReceipt(sourceFrame,0);
       return true;
     }
-    const missing=this.processingMode==="worker"?
+    let missing;
+    if(this.modelSwitch&&(this.modelSwitch.waitFrame===null||
+       this.renderer.hasFrame(this.modelSwitch.waitFrame))){
+      const change=this.modelSwitch,state=this.renderer.timeline.state;
+      const result=this.renderer.renderModelTransition(out,this.synth,change.synth);
+      missing=result.missing;
+      if(result.switched)this.commitModelSwitch(state);
+      else if(result.candidateError||!Number.isSafeInteger(result.candidateMissing)){
+        this.modelSwitch=null;
+        try{change.synth.dispose?.();}catch{}
+        this.port.postMessage({type:"error",requestId:change.requestId,
+          message:result.candidateError||"replacement model did not identify missing PCM"});
+      }else change.waitFrame=result.candidateMissing;
+    }else missing=this.processingMode==="worker"?
       this.renderer.renderBuffered(out):
       this.processingMode==="spectral"||this.processingMode==="pv"?
       this.renderer.renderSpectral(out,this.synth):
@@ -443,9 +499,13 @@ class AudioLabSourcePCMProcessor extends AudioWorkletProcessor {
       this.request(this.renderer.firstMissingFrame);
       this.lastMissing=missing;
     }
+    // Preserve the audible engine's refill priority; candidate reads are
+    // speculative until its first complete block can replace the old one.
+    if(this.blocks%8===0&&this.processingMode!=="worker")
+      this.request(this.renderer.needsSourceWindow(4096,this.synth?.sourceContext));
+    if(!missing&&this.modelSwitch?.waitFrame!=null)
+      this.request(this.modelSwitch.waitFrame);
     if(this.blocks%8===0){
-      if(this.processingMode!=="worker")
-        this.request(this.renderer.needsSourceWindow(4096,this.synth?.sourceContext));
       const state=this.renderer.timeline.state;
       const stats=this.renderer.statistics;
       this.port.postMessage({
