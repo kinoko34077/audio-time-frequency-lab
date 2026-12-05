@@ -810,17 +810,19 @@ test("time ruler anchors fixed source frames, moving them with the viewport",()=
     assert.ok(ticks.length<=5&&ticks.every(t=>t.fraction>=0&&t.fraction<=1));
 });
 
-test("sample zoom uses a measured envelope only while exact PCM is pending",async()=>{
-  let release;const gate=new Promise(resolve=>{release=resolve;});
-  let activeReads=0;const reads=[];
-  const source={sourceFrames:64,channelCount:2,maxReadFrames:32_768,
+test("sample zoom clears failed preview and restores only pending measured envelopes after a viewport change",async()=>{
+  let rejectFirst,release;const first=new Promise((_,reject)=>{rejectFirst=reject;});
+  const second=new Promise(resolve=>{release=resolve;});
+  let activeReads=0,recover=false;const reads=[];
+  const source={sourceFrames:64,channelCount:2,maxReadFrames:32768,
     overviewPeaks:Array.from({length:4},()=>[-.6,.6]),
     get activeReads(){return activeReads;},
     async read(startFrame,count){
       activeReads++;reads.push({startFrame,count});
-      try{await gate;return {startFrame,channels:[
-        new Float32Array(count).fill(.2),new Float32Array(count).fill(-.1)]};}
-      finally{activeReads--;}
+      try{if(!recover)return await first;await second;
+        return {startFrame,channels:[new Float32Array(count).fill(.2),
+          new Float32Array(count).fill(-.1)]};
+      }finally{activeReads--;}
     }};
   const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
   Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
@@ -829,13 +831,21 @@ test("sample zoom uses a measured envelope only while exact PCM is pending",asyn
     rig=makeEditor(source,32/48000);
     assert.equal(rig.wrap.dataset.waveformMode,"samples");
     assert.equal(rig.wrap.dataset.waveformAvailability,"loading");
-    assert.ok(rig.previewRects.length>0,"draw temporary measured envelopes, not false sample connections");
+    assert.ok(rig.previewRects.length>0,"draw measured envelopes, not false sample connections");
+    assert.equal(rig.waveSegments.length,0);
+    rejectFirst(Error("test PCM unavailable"));await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"unavailable");
+    assert.equal(rig.previewRects.length,0,"terminal sample failure must clear the coarse preview");
+    assert.equal(rig.waveSegments.length,0);
+    recover=true;rig.setPosition(48/48000);rig.editor.refresh();
+    assert.equal(rig.wrap.dataset.waveformAvailability,"loading");
+    assert.ok(rig.previewRects.length>0,"a new viewport can preview during its new request");
     assert.equal(rig.waveSegments.length,0);
     release();await waitForReadQuiet(source,reads);
     assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
     assert.equal(rig.previewRects.length,0,"no temporary envelope remains after exact PCM");
     assert.ok(rig.waveSegments.length>0,"actual sample paths replace the preview");
-  }finally{release();rig?.editor.setSource(null,48000);
+  }finally{rejectFirst(Error("cleanup"));release();rig?.editor.setSource(null,48000);
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
     else delete globalThis.devicePixelRatio;}
 });
