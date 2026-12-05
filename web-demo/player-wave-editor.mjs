@@ -12,6 +12,19 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const DETAIL_READ_FRAMES=32_768;
 const DETAIL_MAX_READS=64;
 const DETAIL_MAX_CACHE_LEVELS=8;
+// Drawing only: a short transition at the precise/preview boundary.
+const PREVIEW_SEAM_CSS_PIXELS=4;
+const smoothstep=t=>t*t*(3-2*t);
+const mixPeak=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+// Interpolate measured neighboring bin centers, never bridge an unread bin.
+// The interpolated envelope is not inserted into either peak cache.
+function interpolatePreviewPeak(at,coordinate,fallback){
+  const current=at(Math.floor(coordinate));
+  if(!current)return fallback;
+  const left=Math.floor(coordinate-.5),fraction=coordinate-.5-left;
+  const a=at(left),b=at(left+1);
+  return a&&b?mixPeak(a,b,smoothstep(fraction)):current;
+}
 // Source-anchored time grid: choose a stable interval for the current zoom,
 // then move the actual frame positions through the viewport. Never rewrite
 // floating labels at fixed quarter-screen coordinates.
@@ -187,7 +200,22 @@ export function createPlayerWaveEditor({
         (detailUsesOverview?0:Number(a>detailBlockFrames)-Number(b>detailBlockFrames))||
         Math.abs(Math.log2(a/detailBlockFrames))-Math.abs(Math.log2(b/detailBlockFrames)));
   }
-  function sampledPeak(from,to,level,detailCandidates){
+  function softenPreviewBoundary(peak,position,seamFrames){
+    if(!(seamFrames>0&&detailBlockFrames>0))return peak;
+    // Only the preview is blended towards a nearby measured detail bin.
+    // Keep this local in screen space, independent of the source length.
+    const block=detailBlockFrames,index=Math.floor(position/block);
+    let nearest=null,distance=seamFrames;
+    const reach=Math.min(8,Math.ceil(seamFrames/block)+1);
+    for(let step=-reach;step<=reach;step++){
+      const bucket=index+step,exact=detailBuckets.get(bucket);
+      if(!exact)continue;
+      const gap=Math.max(0,bucket*block-position,position-(bucket+1)*block);
+      if(gap<distance){nearest=exact;distance=gap;}
+    }
+    return nearest?mixPeak(peak,nearest,smoothstep(1-distance/seamFrames)):peak;
+  }
+  function sampledPeak(from,to,level,detailCandidates,position=(from+to)/2,seamFrames=0){
     if(to<=from)return null;
     let low=1,high=-1;
     if(source){
@@ -208,7 +236,13 @@ export function createPlayerWaveEditor({
             levelLow=Math.min(levelLow,peak[0]);
             levelHigh=Math.max(levelHigh,peak[1]);
           }
-          if(complete)return [levelLow,levelHigh];
+          if(complete){
+            const peak=[levelLow,levelHigh];
+            if(!detailUsesOverview&&blockFrames>detailBlockFrames&&to-from<=blockFrames)
+              return softenPreviewBoundary(interpolatePreviewPeak(
+                index=>buckets.get(index),position/blockFrames,peak),position,seamFrames);
+            return peak;
+          }
         }
       }
       if(source.overviewPeaks?.length){
@@ -226,6 +260,10 @@ export function createPlayerWaveEditor({
           low=Math.min(low,peak[0]);high=Math.max(high,peak[1]);
         }
         if(!hasPeak)return null;
+        const blockFrames=frames/peaks.length;
+        if(!missing&&!detailUsesOverview&&blockFrames>detailBlockFrames&&to-from<=blockFrames)
+          return softenPreviewBoundary(interpolatePreviewPeak(
+            index=>peaks[index],position/blockFrames,[low,high]),position,seamFrames);
         return [low,high,missing];
       }else return null;
     }else if(!channels)return null;
@@ -378,9 +416,11 @@ export function createPlayerWaveEditor({
           throw Error('progressive waveform source returned an invalid PCM range');
         const chunkEnd=chunkStart+count;
         const afterChunkBucket=Math.ceil(chunkEnd/blockFrames);
-        const visibleFirstBucket=Math.floor(Math.max(0,center()-spanFrames/2)/blockFrames);
+        // New detail just outside the viewport can change a preview seam.
+        const halo=PREVIEW_SEAM_CSS_PIXELS*spanFrames/Math.max(1,canvas.clientWidth);
+        const visibleFirstBucket=Math.floor(Math.max(0,center()-spanFrames/2-halo)/blockFrames);
         const visibleAfterLastBucket=Math.ceil(Math.min(frames,
-          center()+spanFrames/2)/blockFrames);
+          center()+spanFrames/2+halo)/blockFrames);
         let visiblePeaksChanged=false;
         for(let index=firstReadBucket;index<afterChunkBucket;index++){
           if(detailBuckets.has(index))continue;
@@ -523,11 +563,19 @@ export function createPlayerWaveEditor({
         sampledPeak(row.frame,row.frame+1,null,candidates):null;
       if(!peak||peak[2]===true)
         drawWaveformUnavailableBand(context,left,right,height,ratio);
-      if(peak){
-        const top=height/2-peak[1]*height*.40;
-        const bottom=height/2-peak[0]*height*.40;
-        context.fillStyle="#75d9c5";
-        context.fillRect(left,top,right-left,Math.max(ratio,bottom-top));
+      if(!peak)continue;
+      // In a magnified sample cell, interpolate the envelope per backing
+      // pixel rather than drawing one enlarged rectangle. Still no fake
+      // left/right sample points or lines.
+      const seam=PREVIEW_SEAM_CSS_PIXELS*ratio*spanFrames/width;
+      context.fillStyle="#75d9c5";
+      for(let x=left;x<right;x++){
+        const end=Math.min(right,x+1);
+        const position=row.frame+.5+((x+end)/2-row.x)*spanFrames/width;
+        const display=sampledPeak(row.frame,row.frame+1,null,candidates,position,seam)??peak;
+        const top=height/2-display[1]*height*.40;
+        const bottom=height/2-display[0]*height*.40;
+        context.fillRect(x,top,end-x,Math.max(ratio,bottom-top));
       }
     }
     const dots=width/spanFrames>=4*ratio;
@@ -585,7 +633,8 @@ export function createPlayerWaveEditor({
       if(pixelEnd<=0||pixelStart>=frames){closeMissing(x);continue;}
       const from=clamp(Math.floor(pixelStart),0,frames-1);
       const to=clamp(Math.ceil(pixelEnd),from+1,frames);
-      const peak=sampledPeak(from,to,level,detailCandidates);
+      const peak=sampledPeak(from,to,level,detailCandidates,
+        (pixelStart+pixelEnd)/2,PREVIEW_SEAM_CSS_PIXELS*ratio*samplesPerPixel);
       if(!peak||peak[2]===true){
         if(missingStart===null)missingStart=x;
         if(!peak)continue;
@@ -638,8 +687,9 @@ export function createPlayerWaveEditor({
     }
     const dirty=[];
     for(const [key,[start,end]] of signalDirtyRanges){
-      const left=boundsToX(start,signalFrame,width);
-      const right=boundsToX(end,signalFrame,width);
+      const halo=PREVIEW_SEAM_CSS_PIXELS*ratio;
+      const left=boundsToX(start,signalFrame,width)-halo;
+      const right=boundsToX(end,signalFrame,width)+halo;
       if(right<=0||left>=width)continue;
       dirty.push([Math.max(0,Math.floor(left)-1),
         Math.min(width,Math.ceil(right)+1)]);

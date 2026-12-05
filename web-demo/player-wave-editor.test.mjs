@@ -863,3 +863,34 @@ test("terminal detail read failure clears its temporary overview instead of pass
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
     else delete globalThis.devicePixelRatio;}
 });
+
+test("temporary overview smooths measured bin steps and disappears when detail is ready",async()=>{
+  let release;const gate=new Promise(resolve=>{release=resolve;});
+  const reads=[];let activeReads=0;
+  const source={sourceFrames:48000*60,maxReadFrames:32768,
+    overviewPeaks:Array.from({length:96},(_,i)=>i%2?[-.8,.8]:[-.2,.2]),
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){
+      activeReads++;reads.push({startFrame,count});
+      try{await gate;return {startFrame,channels:[new Float32Array(count).fill(.1)]};}
+      finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,30);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"loading");
+    const heights=rig.waveSegments.map(s=>s.y2-s.y1);
+    assert.ok(heights.length>=310);
+    assert.ok(Math.max(...heights)-Math.min(...heights)>40,"preserve measured envelope variation");
+    const steps=heights.slice(1).map((h,i)=>Math.abs(h-heights[i]));
+    assert.ok(Math.max(...steps)<10,"no hard stretched-bin boundary: "+Math.max(...steps));
+    assert.ok(new Set(heights.map(h=>Math.round(h))).size>20,"interpolated envelope");
+    release();await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
+    assert.ok(rig.waveSegments.every(s=>Math.abs(s.y2-s.y1-1)<.01),"only exact constant PCM remains");
+  }finally{release();rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
+});
