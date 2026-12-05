@@ -1338,6 +1338,23 @@ test("large swept contexts limit speculative prefetch to the existing cache span
   assert.equal(narrow.needsSourceWindow(4096,context),null);
   assert.equal(narrow.needsSourceWindow(4096,{...context,centerAhead:2048}),475072,
     "the required forward analysis center must not be truncated");
+  // A zero speculative distance must not discard the transport direction.
+  const reverse=createSourcePCMRenderer({sourceFrames:1000000,sourceSampleRate:192000,
+    outputSampleRate:48000,speed:-8,startFrame:400000,maxWindows:2});
+  reverse.installWindow(344000,[new Float32Array(65536)]);
+  assert.equal(reverse.needsSourceWindow(4096,context),456000);
+  // Wrapped loops keep their endpoint coverage policy even if the swept
+  // interval would exceed the moving-cache speculative budget.
+  const loop=createSourcePCMRenderer({sourceFrames:1000000,sourceSampleRate:192000,
+    outputSampleRate:48000,speed:8,startFrame:400000,maxWindows:2,
+    loopEnabled:true,loopStartFrame:300000,loopEndFrame:500000});
+  loop.installWindow(344000,[new Float32Array(65536)]);
+  assert.equal(loop.needsSourceWindow(4096,{...context,wrapSource:true}),300000);
+  // With one slot, reserving another would suppress all useful lookahead.
+  const single=createSourcePCMRenderer({sourceFrames:1000000,sourceSampleRate:192000,
+    outputSampleRate:48000,speed:8,startFrame:400000,maxWindows:1});
+  single.installWindow(400000,[new Float32Array(65536)]);
+  assert.equal(single.needsSourceWindow(4096,{centerAhead:0,before:0,after:1}),465536);
 });
 test("high-rate granular prefetch avoids cache churn without increasing measured misses",()=>{
   for(const speed of [8,-8])for(const [name,create,requestLimit,missingLimit] of [

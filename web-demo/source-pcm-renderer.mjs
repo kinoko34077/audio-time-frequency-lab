@@ -929,7 +929,7 @@ export function createSourcePCMRenderer({
           advance=Math.sign(advance)*Math.min(Math.abs(advance),
             Math.max(center,available));
         }
-        const reverse=advance<0;
+        const reverse=s.speed<0;
         const gapRange=(lo,hi)=>{
           let at=reverse?hi:lo;
           while(at>=lo&&at<=hi){
