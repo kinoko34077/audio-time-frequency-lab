@@ -533,8 +533,9 @@ test('native browser decodes exact requested WAV PCM, loads the app without eage
     });
     console.log('U01_REAL_CANVAS_EDGE '+JSON.stringify(edgeAudit));
     assert.equal(edgeAudit.pending.busy,'true');
-    assert.deepEqual(edgeAudit.pending.pixels,[0,0],
-      'unread high-zoom edges must not draw coarse overview blocks');
+    assert.ok(edgeAudit.pending.pixels.every(count=>count>=50),
+      'unread high-zoom edges must temporarily show the measured coarse waveform: '+
+      JSON.stringify(edgeAudit.pending));
     for(const pixels of [edgeAudit.ready,...edgeAudit.scrub.map(s=>s.pixels)])
       assert.ok(pixels.every(count=>count>0&&count<10),
         'fine edge pixels must remain narrow and visible: '+JSON.stringify(pixels));
