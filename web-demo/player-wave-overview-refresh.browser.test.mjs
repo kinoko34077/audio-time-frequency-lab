@@ -246,6 +246,68 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
     assert.equal(endEdge.outside,0,"source-end margin stays empty when zoomed in");
     assert.ok(endEdge.source>0,"recorded PCM remains visible before source end: "+
       JSON.stringify(endEdge));
+    // Use the same live Canvas/raster implementation with a controlled
+    // delayed reader so the intermediate frame is actually observable.
+    const preview=await page.evaluate(async()=>{
+      const {createPlayerWaveEditor}=await import("/player-wave-editor.mjs");
+      const wrap=document.createElement("div");
+      wrap.style.cssText="position:absolute;left:-10000px;top:0;width:320px;height:120px";
+      document.body.append(wrap);
+      const node=tag=>wrap.appendChild(document.createElement(tag));
+      const canvas=node("canvas");
+      canvas.style.cssText="display:block;width:320px;height:120px";
+      let position=30,release;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const sourceFrames=48000*60;
+      const source={sourceFrames,channelCount:1,maxReadFrames:32768,
+        overviewPeaks:Array.from({length:96},()=>[-.6,.6]),
+        async read(startFrame,count){
+          await gate;
+          return {startFrame,channels:[new Float32Array(count).fill(.2)]};
+        }};
+      const editor=createPlayerWaveEditor({canvas,wrap,overviewSelection:node("span"),
+        markerA:node("span"),markerB:node("span"),zoomIn:node("button"),
+        zoomOut:node("button"),zoomLabel:node("span"),getPosition:()=>position,
+        onPosition:()=>{},onStart:()=>{},onAB:()=>({a:0,b:sourceFrames,enabled:false}),
+        onScrubState:()=>{}});
+      const measure=()=>{
+        const w=canvas.width,h=canvas.height,
+          pixels=canvas.getContext("2d").getImageData(0,0,w,h).data;
+        let coarseColumns=0,exactColumns=0;
+        const green=(x,y)=>{const i=(y*w+x)*4;
+          return pixels[i+1]>150&&pixels[i+1]>pixels[i]*1.25&&pixels[i+2]>pixels[i]*1.1;};
+        for(let x=4;x<w-4;x++){
+          if(green(x,Math.floor(h*.30)))coarseColumns++;
+          for(let y=Math.floor(h*.42)-2;y<=Math.ceil(h*.42)+3;y++)
+            if(green(x,y)){exactColumns++;break;}
+        }
+        return {availability:wrap.dataset.waveformAvailability,width:w,
+          coarseColumns,exactColumns};
+      };
+      try{
+        editor.setSource(source,48000);
+        const initial=measure();
+        // Reuse the existing shifted raster with newly exposed columns.
+        position+=.25;editor.refresh();
+        const moved=measure();
+        release();
+        const deadline=performance.now()+5000;
+        while(wrap.dataset.waveformAvailability!=="ready"&&performance.now()<deadline)
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+        return {initial,moved,ready:measure()};
+      }finally{release();editor.setSource(null,48000);wrap.remove();}
+    });
+    assert.equal(preview.initial.availability,"loading");
+    assert.equal(preview.moved.availability,"loading");
+    for(const pending of [preview.initial,preview.moved])
+      assert.ok(pending.coarseColumns>=.95*(pending.width-8),
+        "pending source pixels must not disappear: "+JSON.stringify(preview));
+    assert.equal(preview.ready.availability,"ready");
+    assert.equal(preview.ready.coarseColumns,0,
+      "the shifted raster must not retain ANY stale coarse columns: "+JSON.stringify(preview));
+    assert.ok(preview.ready.exactColumns>=.95*(preview.ready.width-8),
+      "arriving exact peaks replace the preview at the same source time: "+JSON.stringify(preview));
+    console.log("WAVE_TEMPORARY_PREVIEW",JSON.stringify(preview));
   }finally{
     await cleanupTestProcesses(browser,[server],"waveform overview browser server");
   }

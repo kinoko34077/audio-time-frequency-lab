@@ -2,14 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createPlayerWaveEditor,sourceRulerTicks} from "./player-wave-editor.mjs";
 
-function makeDrawingContext(segments,getWidth=()=>320){
+function makeDrawingContext(segments,getWidth=()=>320,previewRects=[]){
   let lastPoint=null,fullClears=0;
   return new Proxy({}, {get:(target,key)=>{
     if(key==="clearRect")return (x,_y,width)=>{
       if(x<=0&&width>=getWidth()){segments.length=0;fullClears++;}
       else for(let i=segments.length-1;i>=0;i--)
         if(segments[i].x>=x&&segments[i].x<x+width)segments.splice(i,1);
+      for(let i=previewRects.length-1;i>=0;i--)
+        if(previewRects[i].x<x+width&&previewRects[i].x+previewRects[i].width>x)previewRects.splice(i,1);
       lastPoint=null;
+    };
+    if(key==="fillRect")return (x,y,width,height)=>{
+      if(target.fillStyle==="#75d9c5")previewRects.push({x,y,width,height});
     };
     if(key==="fullClears")return fullClears;
     if(key==="beginPath")return ()=>{lastPoint=null;};
@@ -27,8 +32,8 @@ function makeDrawingContext(segments,getWidth=()=>320){
 function makeEditor(source,position=.5,callbacks={}){
   const noop=()=>{};
   let currentPosition=position;
-  const waveSegments=[];let canvas;
-  const context=makeDrawingContext(waveSegments,()=>canvas.width);
+  const waveSegments=[],previewRects=[];let canvas;
+  const context=makeDrawingContext(waveSegments,()=>canvas.width,previewRects);
   const listeners=new Map();
   canvas={isConnected:true,clientWidth:320,clientHeight:120,width:0,height:0,
     addEventListener:(name,handler)=>listeners.set(name,handler),
@@ -64,7 +69,7 @@ function makeEditor(source,position=.5,callbacks={}){
     onScrubState:callbacks.onScrubState??noop,
     onScrubMotion:callbacks.onScrubMotion??noop});
   editor.setSource(source,48000);
-  return {editor,zoomIn,zoomOut,waveSegments,wrap,
+  return {editor,zoomIn,zoomOut,waveSegments,previewRects,wrap,
     pointer(type,id,x,y=60){
       const handler=listeners.get(type);
       assert.ok(handler,"missing pointer listener "+type);
@@ -378,8 +383,8 @@ test("zooming out across peak resolutions shows preview then refreshes from boun
       "zooming out must start a fresh bounded read immediately");
     const leftPreview=waveSegments.filter(segment=>segment.x===0).at(-1);
     const finePreview=waveSegments.filter(segment=>segment.x===160).at(-1);
-    assert.equal(leftPreview,undefined,
-      "an unread edge must not magnify a coarse whole-track peak into a false detail block");
+    assert.ok(leftPreview&&Math.abs((leftPreview.y1+leftPreview.y2)/2-60)<2,
+      "an unread edge uses its measured overview envelope during the pending read");
     assert.ok(finePreview&&(finePreview.y1+finePreview.y2)/2<52,
       "the cached fine waveform must remain as an immediate anti-flicker preview");
     const updateStarted=performance.now();
@@ -542,8 +547,9 @@ test("a moving detail viewport redirects the next waveform read to the current p
     created.setPosition(32);
     editor.refresh(true);
     const pendingRightEdge=created.waveSegments.filter(segment=>segment.x===319).at(-1);
-    assert.equal(pendingRightEdge,undefined,
-      "unread detailed edges must not show an enlarged coarse overview block");
+    assert.ok(pendingRightEdge&&Math.abs((pendingRightEdge.y1+pendingRightEdge.y2)/2-60)<2,
+      "unread detail must keep a temporary source-coordinate overview envelope");
+    assert.equal(created.wrap.dataset.waveformAvailability,"loading");
     releaseFirst();
     await waitForReadQuiet(source,reads);
     const newCenter=32*48_000;
@@ -559,6 +565,7 @@ test("a moving detail viewport redirects the next waveform read to the current p
     assert.ok((rightEdge.y1+rightEdge.y2)/2<52,
       "the right edge must use its detailed positive PCM instead of the centered coarse overview: "+
         JSON.stringify(rightEdge));
+    assert.equal(created.wrap.dataset.waveformAvailability,"ready");
   }finally{
     releaseFirst();editor?.setSource(null,48_000);
     await waitForReadQuiet(source,reads);
@@ -801,4 +808,58 @@ test("time ruler anchors fixed source frames, moving them with the viewport",()=
   assert.ok(fine.every(t=>t.fraction>=0&&t.fraction<=1));
   for(const ticks of [a,b,fine,sourceRulerTicks(rate*60,rate*25,source,rate,3)])
     assert.ok(ticks.length<=5&&ticks.every(t=>t.fraction>=0&&t.fraction<=1));
+});
+
+test("sample zoom uses a measured envelope only while exact PCM is pending",async()=>{
+  let release;const gate=new Promise(resolve=>{release=resolve;});
+  let activeReads=0;const reads=[];
+  const source={sourceFrames:64,channelCount:2,maxReadFrames:32_768,
+    overviewPeaks:Array.from({length:4},()=>[-.6,.6]),
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){
+      activeReads++;reads.push({startFrame,count});
+      try{await gate;return {startFrame,channels:[
+        new Float32Array(count).fill(.2),new Float32Array(count).fill(-.1)]};}
+      finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,32/48000);
+    assert.equal(rig.wrap.dataset.waveformMode,"samples");
+    assert.equal(rig.wrap.dataset.waveformAvailability,"loading");
+    assert.ok(rig.previewRects.length>0,"draw temporary measured envelopes, not false sample connections");
+    assert.equal(rig.waveSegments.length,0);
+    release();await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
+    assert.equal(rig.previewRects.length,0,"no temporary envelope remains after exact PCM");
+    assert.ok(rig.waveSegments.length>0,"actual sample paths replace the preview");
+  }finally{release();rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
+});
+
+test("terminal detail read failure clears its temporary overview instead of passing as precise",async()=>{
+  let fail;const gate=new Promise((_,reject)=>{fail=reject;});
+  const reads=[];let activeReads=0;
+  const source={sourceFrames:48000*60,maxReadFrames:32768,
+    overviewPeaks:Array.from({length:96},()=>[-.6,.6]),
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){activeReads++;reads.push({startFrame,count});
+      try{return await gate;}finally{activeReads--;}}
+  };
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,30);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"loading");
+    assert.ok(rig.waveSegments.length>0);
+    fail(Error("test PCM unavailable"));await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"unavailable");
+    assert.equal(rig.waveSegments.length,0,"terminal failure must not retain the coarse preview");
+  }finally{fail(Error("cleanup"));rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
 });

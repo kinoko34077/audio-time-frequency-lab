@@ -177,6 +177,16 @@ export function createPlayerWaveEditor({
   function boundsToX(frame,c,w){
     return w*(.5+(frame-c)/spanFrames);
   }
+  // Only pending detail may borrow a lower-resolution envelope. All
+  // grids are source-coordinate caches; no stretched bitmap is retained.
+  const previewAllowed=()=>!detailFailedKey||detailRetryTimer!==null;
+  function detailPeakCandidates(){
+    return [...detailLevels.keys()]
+      .filter(block=>detailUsesOverview||block<=detailBlockFrames||previewAllowed())
+      .sort((a,b)=>
+        (detailUsesOverview?0:Number(a>detailBlockFrames)-Number(b>detailBlockFrames))||
+        Math.abs(Math.log2(a/detailBlockFrames))-Math.abs(Math.log2(b/detailBlockFrames)));
+  }
   function sampledPeak(from,to,level,detailCandidates){
     if(to<=from)return null;
     let low=1,high=-1;
@@ -203,10 +213,10 @@ export function createPlayerWaveEditor({
       }
       if(source.overviewPeaks?.length){
         const peaks=source.overviewPeaks;
-        // A whole-track peak is not a detailed sample. Never magnify a
-        // coarse envelope into a block at a missing high-resolution edge.
-        if(!detailUsesOverview&&Math.ceil(frames/peaks.length)>detailBlockFrames)
-          return null;
+        // Use already measured overview data at the same source time as
+        // a temporary envelope, never as a completed detailed PCM bin.
+        if(!detailUsesOverview&&!previewAllowed()&&
+           Math.ceil(frames/peaks.length)>detailBlockFrames)return null;
         const begin=clamp(Math.floor(from*peaks.length/frames),0,peaks.length-1);
         const end=clamp(Math.floor((to-1)*peaks.length/frames),begin,peaks.length-1);
         let hasPeak=false,missing=false;
@@ -301,7 +311,9 @@ export function createPlayerWaveEditor({
     const summaryStart=Math.max(0,visibleStart-guard);
     const summaryEnd=Math.min(frames,visibleEnd+guard);
     if(detailFailedKey&&detailFailedKey!==key){
-      detailFailedKey=null;detailRetriedKey=null;
+      // A different viewport can load again, so repaint any previously
+      // unavailable strip with its now eligible temporary envelope.
+      detailFailedKey=null;detailRetriedKey=null;signalNeedsFullPaint=true;
     }
     desiredDetailRange={start:summaryStart,end:summaryEnd,blockFrames,
       readFrames,maxSummaryBins,key};
@@ -437,9 +449,10 @@ export function createPlayerWaveEditor({
           detailRetriedKey=failedKey;detailFailedKey=null;refresh(true);
         },160);
       }
-      // A terminal read failure is a visible state transition even when
-      // no PCM arrived. Use the existing coalesced paint path.
-      contentRevision++;scheduleRefresh();
+      // A terminal failure must clear the temporary envelope, including
+      // regions already present in the shifted raster. Keep the existing
+      // coalesced paint path instead of adding a second animation loop.
+      signalNeedsFullPaint=true;contentRevision++;scheduleRefresh();
     }).finally(()=>{
       if(detailPending===requestToken){
         detailPending=null;
@@ -481,8 +494,8 @@ export function createPlayerWaveEditor({
       shift:signalShiftCanvas.getContext("2d")};
   }
   // At one or more CSS pixels per sample, use the actual source samples.
-  // Lines are visual connections between discrete points, not resampled
-  // audio. Missing values break the path and cannot be replaced by peaks.
+  // Lines connect only actual samples. A temporary aggregate envelope
+  // can fill missing cells, but never supplies a fabricated sample point.
   const sampleMode=(width,ratio)=>spanFrames<=width/ratio;
   function drawExactSamples(context,width,height,c,ratio){
     const first=Math.max(0,Math.floor(c-spanFrames/2)-1);
@@ -493,16 +506,30 @@ export function createPlayerWaveEditor({
       const peak=buckets?.get(frame);
       const values=source?(peak&&peak.length>2?peak.slice(2):null):
         channels?.map(channel=>channel[frame]);
-      rows.push({x:boundsToX(frame,c,width),values});
+      rows.push({frame,x:boundsToX(frame,c,width),values});
     }
     const count=Math.min(2,source?.channelCount??channels?.length??
       Math.max(1,...rows.map(row=>row.values?.length??0)));
-    // Missing sample cells are not connected or replaced by a zero value.
+    // Draw only the missing cells from the already measured envelope.
+    // Exact L/R sample paths still break at every missing point.
     const half=width/spanFrames/2;
-    for(const row of rows)
-      if(!row.values?.length)drawWaveformUnavailableBand(context,
-        Math.max(0,row.x-half,boundsToX(0,c,width)),
-        Math.min(width,row.x+half,boundsToX(frames,c,width)),height,ratio);
+    const candidates=source?detailPeakCandidates():[];
+    for(const row of rows){
+      if(row.values?.length)continue;
+      const left=Math.max(0,row.x-half,boundsToX(0,c,width));
+      const right=Math.min(width,row.x+half,boundsToX(frames,c,width));
+      if(right<=left)continue;
+      const peak=source&&previewAllowed()?
+        sampledPeak(row.frame,row.frame+1,null,candidates):null;
+      if(!peak||peak[2]===true)
+        drawWaveformUnavailableBand(context,left,right,height,ratio);
+      if(peak){
+        const top=height/2-peak[1]*height*.40;
+        const bottom=height/2-peak[0]*height*.40;
+        context.fillStyle="#75d9c5";
+        context.fillRect(left,top,right-left,Math.max(ratio,bottom-top));
+      }
+    }
     const dots=width/spanFrames>=4*ratio;
     const radius=Math.max(1,1.5*ratio);
     for(let channel=0;channel<count;channel++){
@@ -542,10 +569,7 @@ export function createPlayerWaveEditor({
     const start=c-spanFrames/2,samplesPerPixel=spanFrames/width;
     const level=levels&&samplesPerPixel>=256?
       levels.slice().reverse().find(x=>x.block<=samplesPerPixel*1.6)||levels[0]:null;
-    const detailCandidates=source?[...detailLevels.keys()]
-      .filter(block=>detailUsesOverview||block<=detailBlockFrames)
-      .sort((a,b)=>Math.abs(Math.log2(a/detailBlockFrames))-
-        Math.abs(Math.log2(b/detailBlockFrames))):[];
+    const detailCandidates=source?detailPeakCandidates():[];
     context.strokeStyle="#75d9c5";context.lineWidth=Math.max(1,ratio);
     context.beginPath();
     let missingStart=null;
@@ -661,8 +685,8 @@ export function createPlayerWaveEditor({
       const start=c-spanFrames/2;
       const visibleStart=Math.max(0,start),visibleEnd=Math.min(frames,start+spanFrames);
       if(visibleEnd>visibleStart)requestDetail(visibleStart,visibleEnd);
-      // Missing high-resolution PCM is loading, not silence or a fabricated
-      // coarse envelope. Keep the true time coordinates while it arrives.
+      // A measured coarse envelope is only a preview. Readiness still
+      // requires the requested detail grid, independent of what is drawn.
       let detailReady=true;
       if(source&&!detailUsesOverview&&detailBlockFrames>0){
         const first=Math.floor(visibleStart/detailBlockFrames);
@@ -801,10 +825,8 @@ export function createPlayerWaveEditor({
     canvas.setAttribute("aria-valuetext",formatSourceTime(c/rate,2));
   }
   function refreshOverview(startFrame=null,endFrame=null,bin=null){
-    // Overview bins only feed the fallback renderer at very wide zoom. While
-    // the detailed waveform has its own PCM buckets, repainting it for every
-    // four overview bins needlessly clears the live canvas dozens of times
-    // during source analysis and can look like edge flicker during playback.
+    // Overview bins feed only wide views or pending detail cells. Don't
+    // invalidate already complete detailed PCM when overview data arrives.
     if(source&&detailBlockFrames>0&&Number.isFinite(startFrame)&&
        Number.isFinite(endFrame)&&endFrame>startFrame){
       const visibleStart=Math.max(startFrame,center()-spanFrames/2,0);
