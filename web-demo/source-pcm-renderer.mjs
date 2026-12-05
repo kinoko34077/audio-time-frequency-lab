@@ -916,8 +916,19 @@ export function createSourcePCMRenderer({
         // cached future cursor. At most four windows are traversed.
         const s=timeline.state,origin=timeline.sourceFrameAt(0);
         if(origin===null)return null;
-        const advance=(outputLookahead+context.centerAhead)*s.speed*
+        let advance=(outputLookahead+context.centerAhead)*s.speed*
           sourceSampleRate/outputSampleRate;
+        if(!s.loopEnabled&&advance!==0&&maxWindows>1){
+          // Leave one window slot worth of span for overlapping refills.
+          // Shorten only speculative distance, never the model's halo
+          // or required forward analysis center.
+          const capacity=(maxWindows-1)*maxWindowFrames;
+          const available=Math.max(0,capacity-context.before-context.after);
+          const center=Math.abs(context.centerAhead*s.speed*
+            sourceSampleRate/outputSampleRate);
+          advance=Math.sign(advance)*Math.min(Math.abs(advance),
+            Math.max(center,available));
+        }
         const reverse=advance<0;
         const gapRange=(lo,hi)=>{
           let at=reverse?hi:lo;

@@ -1254,22 +1254,24 @@ test("spectral prefetch detects holes, reverse, freeze and wrapped context",()=>
 
 
 
-function delayedCarrierRefill(createModel,{outputSampleRate=44100,channelCount=2,
-  startOffset=4000,delay=4,blocks=56,speed=.5,toneHz=0}={}){
-  const sourceFrames=1000000,sourceSampleRate=48000;
+function delayedCarrierRefill(createModel,{sourceSampleRate=48000,outputSampleRate=44100,
+  channelCount=2,startOffset=4000,delay=4,blocks=56,speed=.5,toneHz=0,
+  initialFrame=null,sourceFrames=1000000}={}){
   const boundary=317996;
   const config={sourceFrames,sourceSampleRate,outputSampleRate,channelCount};
   const p=createSourcePCMRenderer({...config,
-    startFrame:boundary+(speed<0?startOffset:-startOffset),speed});
+    startFrame:initialFrame??boundary+(speed<0?startOffset:-startOffset),speed});
   const install=start=>p.installWindow(start,Array.from({length:channelCount},
     ()=>Float32Array.from({length:65536},(_,i)=>toneHz?
       .1*Math.sin(2*Math.PI*toneHz*(i+start)/sourceSampleRate):.1)));
-  install(speed<0?boundary:boundary-65536);
+  install(initialFrame===null?(speed<0?boundary:boundary-65536):
+    chooseSourceWindowStart(initialFrame,sourceFrames,65536,speed));
   const model=createModel(config);
   const output=Array.from({length:channelCount},()=>new Float32Array(128));
-  let pending=null,firstRequest=null;
+  let pending=null,firstRequest=null,requests=0;
   const request=(frame,i)=>{
     if(frame===null||pending)return;
+    requests++;
     firstRequest??={frame,block:i};
     // The host returns the range after delay-1 additional render quanta.
     pending={frame,due:i+delay};
@@ -1283,11 +1285,12 @@ function delayedCarrierRefill(createModel,{outputSampleRate=44100,channelCount=2
     if(missing)request(p.firstMissingFrame,i);
     if((i+1)%8===0)request(p.needsSourceWindow(4096,model.sourceContext),i);
   }
-  return {missing:p.statistics.missingFrames,firstRequest};
+  return {missing:p.statistics.missingFrames,firstRequest,requests};
 }
 test("AM prefetch preserves the carrier analysis context across delayed PCM refill",()=>{
   const result=delayedCarrierRefill(createAmTimePitch);
-  assert.deepEqual(result,{missing:0,firstRequest:{frame:317996,block:7}});
+  assert.equal(result.missing,0);
+  assert.deepEqual(result.firstRequest,{frame:317996,block:7});
 });
 test("Dual prefetch preserves the long PV analysis context across delayed PCM refill",()=>{
   for(const [shortFrames,longFrames,startOffset,blocks,outputSampleRate,delay,requestBlock] of [
@@ -1298,8 +1301,8 @@ test("Dual prefetch preserves the long PV analysis context across delayed PCM re
   ]){
     const result=delayedCarrierRefill(config=>createDualTimePitch({...config,
       shortFrames,longFrames}),{outputSampleRate,channelCount:1,startOffset,delay,blocks});
-    assert.deepEqual(result,{missing:0,firstRequest:{frame:317996,block:requestBlock}},
-      {shortFrames,longFrames,outputSampleRate,delay});
+    assert.equal(result.missing,0,{shortFrames,longFrames,outputSampleRate,delay});
+    assert.deepEqual(result.firstRequest,{frame:317996,block:requestBlock});
   }
 });
 test("Granular and WSOLA prefetch grain and alignment context at slow signed rates",()=>{
@@ -1316,6 +1319,39 @@ test("Granular and WSOLA prefetch grain and alignment context at slow signed rat
     assert.equal(result.firstRequest?.frame,speed<0?317995:317996,
       "request first uncovered PCM, not a later source cursor");
     assert.equal(result.firstRequest?.block,7);
+  }
+});
+test("large swept contexts limit speculative prefetch to the existing cache span",()=>{
+  const p=createSourcePCMRenderer({sourceFrames:1000000,sourceSampleRate:192000,
+    outputSampleRate:48000,speed:8,startFrame:400000});
+  const context={centerAhead:0,before:56000,after:56000};
+  // Four overlapping windows cover the bounded swept halo, but not
+  // the old 131072-frame speculative advance plus both halos.
+  for(let i=0;i<4;i++)p.installWindow(344000+i*50000,
+    [new Float32Array(65536)]);
+  // Request range beyond four windows only if the model itself requires it.
+  assert.equal(p.needsSourceWindow(4096,context),null);
+  const narrow=createSourcePCMRenderer({sourceFrames:1000000,sourceSampleRate:192000,
+    outputSampleRate:48000,speed:8,startFrame:400000,maxWindows:2});
+  narrow.installWindow(344000,[new Float32Array(65536)]);
+  narrow.installWindow(409536,[new Float32Array(65536)]);
+  assert.equal(narrow.needsSourceWindow(4096,context),null);
+  assert.equal(narrow.needsSourceWindow(4096,{...context,centerAhead:2048}),475072,
+    "the required forward analysis center must not be truncated");
+});
+test("high-rate granular prefetch avoids cache churn without increasing measured misses",()=>{
+  for(const speed of [8,-8])for(const [name,create,requestLimit,missingLimit] of [
+    ["granular",createGranularTimePitch,speed>0?18:16,speed>0?690:691],
+    ["wsola",createWsolaTimePitch,speed>0?19:17,speed>0?1202:1203]
+  ]){
+    const result=delayedCarrierRefill(config=>create({...config,
+      grainFrames:2048,hopFrames:512}),{sourceSampleRate:192000,
+      outputSampleRate:48000,channelCount:1,initialFrame:800000,sourceFrames:2000000,
+      delay:4,blocks:192,speed,toneHz:440});
+    // Regression bounds are specific to this controlled refill simulation,
+    // not a claim that extreme-rate playback is gapless.
+    assert.ok(result.requests<=requestLimit,{name,speed,result});
+    assert.ok(result.missing<=missingLimit,{name,speed,result});
   }
 });
 test("AM prefetch includes the envelope context when it exceeds the carrier halo",()=>{
