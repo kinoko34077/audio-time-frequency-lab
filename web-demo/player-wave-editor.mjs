@@ -14,6 +14,8 @@ const DETAIL_MAX_READS=64;
 const DETAIL_MAX_CACHE_LEVELS=8;
 // Drawing only: a short transition at the precise/preview boundary.
 const PREVIEW_SEAM_CSS_PIXELS=4;
+// The amplitude axis belongs to the same linear PCM transform as all signal paths.
+const amplitudeY=(value,height)=>height/2-value*height*.40;
 const smoothstep=t=>t*t*(3-2*t);
 const mixPeak=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
 // Interpolate measured neighboring bin centers, never bridge an unread bin.
@@ -573,8 +575,8 @@ export function createPlayerWaveEditor({
       for(let x=Math.ceil(left-.5);x<Math.ceil(right-.5);x++){
         const position=row.frame+.5+(x+.5-row.x)*spanFrames/width;
         const display=sampledPeak(row.frame,row.frame+1,null,candidates,position,seam)??peak;
-        const top=height/2-display[1]*height*.40;
-        const bottom=height/2-display[0]*height*.40;
+        const top=amplitudeY(display[1],height);
+        const bottom=amplitudeY(display[0],height);
         context.fillRect(x,top,1,Math.max(ratio,bottom-top));
       }
     }
@@ -587,7 +589,7 @@ export function createPlayerWaveEditor({
       for(const row of rows){
         const value=row.values?.[channel];
         if(!Number.isFinite(value)){connected=false;continue;}
-        const y=height/2-value*height*.40;
+        const y=amplitudeY(value,height);
         if(connected)context.lineTo(row.x,y);else context.moveTo(row.x,y);
         connected=true;
       }
@@ -597,7 +599,7 @@ export function createPlayerWaveEditor({
       for(const row of rows){
         const value=row.values?.[channel];
         if(!Number.isFinite(value))continue;
-        const y=height/2-value*height*.40;
+        const y=amplitudeY(value,height);
         context.moveTo(row.x+radius,y);context.arc(row.x,y,radius,0,2*Math.PI);
       }
       context.fill();
@@ -643,7 +645,7 @@ export function createPlayerWaveEditor({
         if(!peak)continue;
       }else closeMissing(x);
       const [lo,hi]=peak;
-      const y1=height/2-hi*height*.40,y2=height/2-lo*height*.40;
+      const y1=amplitudeY(hi,height),y2=amplitudeY(lo,height);
       context.moveTo(x,Math.min(y1,y2));
       context.lineTo(x,Math.max(y1+ratio,y2+ratio));
     }
@@ -784,10 +786,50 @@ export function createPlayerWaveEditor({
       const xb=clamp(boundsToX(b,c,width),0,width);
       context.fillStyle=enabled?"#447d6b38":"#8b9e9c18";
       context.fillRect(xa,0,Math.max(0,xb-xa),height);
-      context.strokeStyle="#33595f";context.lineWidth=ratio;
+      // Use the same source-anchored time ticks as the DOM ruler, not a second grid.
+      const capacity=Math.max(2,Math.min(rulerTicks.length||5,Math.floor(w/76)+1));
+      const ticks=sourceRulerTicks(c,spanFrames,frames,rate,capacity);
+      context.strokeStyle="#33595f99";context.lineWidth=ratio;
+      context.beginPath();
+      for(const tick of ticks){
+        const x=boundsToX(tick.frame,c,width);
+        context.moveTo(x,14*scale);context.lineTo(x,height);
+      }
+      context.stroke();
+      // dBFS is the magnitude of the source sample, not output gain.
+      // Keep the linear PCM axis and mirror its guides about zero amplitude.
+      // Omit crowded guides rather than move their true amplitude positions.
+      const dbGuides=[];let previousY=Infinity;
+      context.strokeStyle="#33595f66";context.beginPath();
+      for(const db of [0,-6,-12,-18,-24]){
+        const magnitude=10**(db/20),y=amplitudeY(-magnitude,height);
+        if(previousY-y<11.5*ratio||y-height/2<9*ratio)continue;
+        dbGuides.push({db,y});previousY=y;
+        for(const level of [magnitude,-magnitude]){
+          const lineY=amplitudeY(level,height);
+          context.moveTo(sourceLeft,lineY);context.lineTo(sourceRight,lineY);
+        }
+      }
+      context.stroke();
+      context.strokeStyle="#33595f";
       context.beginPath();context.moveTo(sourceLeft,height/2);context.lineTo(sourceRight,height/2);context.stroke();
       if(signalUpdated)context.drawImage(signalCanvas,0,0);
       else drawSignal(context,width,height,c,ratio);
+      // One left-hand scale suffices for both polarities. Use the lower half
+      // to avoid the time ruler, stereo legend, zoom buttons and A/B badges.
+      context.save();context.font=`${10*ratio}px ui-monospace, monospace`;
+      context.textBaseline="middle";context.textAlign="left";
+      context.strokeStyle="#0a1e27";context.lineWidth=3*ratio;
+      context.fillStyle="#a1b9bf";
+      let unitShown=false;
+      for(const {db,y} of dbGuides){
+        // Preserve the existing bottom-left unavailable notice.
+        if(availability==="unavailable"&&y>height-26*scale)continue;
+        const label=(db===0?"0":"−"+(-db))+(unitShown?"":" dBFS");
+        context.strokeText(label,5*ratio,y);context.fillText(label,5*ratio,y);
+        unitShown=true;
+      }
+      context.restore();
       for(const [frame,color] of [[a,"#69e2c2"],[b,"#ffd38a"]]){
         const x=boundsToX(frame,c,width);
         if(x<0||x>width)continue;
@@ -803,9 +845,6 @@ export function createPlayerWaveEditor({
         context.lineTo(x,height-25*scale);context.stroke();
       }
       context.setLineDash([]);
-      context.strokeStyle="#507075";context.lineWidth=ratio;
-      const capacity=Math.max(2,Math.min(rulerTicks.length||5,Math.floor(w/76)+1));
-      const ticks=sourceRulerTicks(c,spanFrames,frames,rate,capacity);
       // Position marks stay on the time grid. Only the *label* may be
       // suppressed, based on actual text width; never shift its anchor.
       const measureLabels=[];
@@ -834,11 +873,6 @@ export function createPlayerWaveEditor({
         const visible=left>=0&&right<=w&&left>=previousRight+4;
         tick.style.visibility=visible?"visible":"hidden";
         if(visible)previousRight=right;
-      }
-      for(const tick of ticks){
-        const x=boundsToX(tick.frame,c,width);
-        context.beginPath();context.moveTo(x,20*scale);
-        context.lineTo(x,27*scale);context.stroke();
       }
       canvas.setAttribute("data-span-frames",String(spanFrames));
       renderedContentRevision=contentRevision;renderedPreviewAllowed=allowPreview;
