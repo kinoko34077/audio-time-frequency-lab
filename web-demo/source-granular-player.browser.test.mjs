@@ -64,15 +64,15 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
       set("granular-pitch-value","7.1234");
     });
     const before=await page.evaluate(()=>({
-      speed:document.querySelector("#granular-speed-value").value,
-      pitch:document.querySelector("#granular-pitch-value").value,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
+      pitch:document.querySelector("#granular-pitch-value").dataset.canonicalValue,
       rail:document.querySelector("#granular-speed").value,
       railMax:document.querySelector("#granular-speed").max,
       output:document.querySelector("#granular-pitch-output").textContent,
       note:document.querySelector("#granular-rail-note").textContent
     }));
     assert.equal(before.speed,"-7.125","rail must not erase precise canonical speed");
-    assert.equal(before.pitch,"7.1234","display must not round editable pitch");
+    assert.equal(before.pitch,"7.1234","rounded readout must not round canonical pitch");
     assert.equal(before.rail,"-2");
     assert.equal(before.railMax,"2");
     assert.match(before.output,/7\.1/);
@@ -157,8 +157,8 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
       ?.dataset.pcmTransport==="granular-experimental",{timeout:20000});
     await page.waitForFunction(()=>document.querySelector("#granular-optin-status")
       ?.dataset.renderPitch==="-3.456",{timeout:20000});
-    assert.equal(await page.$eval("#granular-speed-value",e=>e.value),"1.237");
-    assert.equal(await page.$eval("#granular-pitch-value",e=>e.value),"-3.456");
+    assert.equal(await page.$eval("#granular-speed-value",e=>e.dataset.canonicalValue),"1.237");
+    assert.equal(await page.$eval("#granular-pitch-value",e=>e.dataset.canonicalValue),"-3.456");
     const starts=await page.$eval("#rt-telemetry",
       e=>Number(e.dataset.pcmNodeStarts));
     assert.equal(starts,1);
@@ -188,8 +188,8 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
     const after=await page.evaluate(()=>({
       starts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts),
       transport:document.querySelector("#rt-telemetry").dataset.pcmTransport,
-      pitch:document.querySelector("#granular-pitch-value").value,
-      speed:document.querySelector("#granular-speed-value").value,
+      pitch:document.querySelector("#granular-pitch-value").dataset.canonicalValue,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
       renderRevision:document.querySelector("#granular-optin-status")
         .dataset.renderRevision,
       note:document.querySelector("#granular-optin-status").textContent
@@ -200,7 +200,7 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
     assert.equal(after.speed,"0");
     assert.ok(Number.isFinite(Number(after.renderRevision)));
     assert.equal(after.note,
-      "再生中・反映済み・Granular\n0.000×・+7.123半音");
+      "再生中・反映済み・Granular\n0.00×・+7.12半音");
 
     // While an audible freeze is running, an unpressed pointer must not
     // change the actual source frame, pitch, speed or render revision.
@@ -248,8 +248,8 @@ test("R3 opt-in real page applies precise signed speed/pitch without replacing t
     const dragResult=await page.evaluate(()=>({
       starts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts),
       mode:document.querySelector("#rt-telemetry").dataset.pcmTransport,
-      speed:document.querySelector("#granular-speed-value").value,
-      pitch:document.querySelector("#granular-pitch-value").value,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
+      pitch:document.querySelector("#granular-pitch-value").dataset.canonicalValue,
       renderFrame:Number(document.querySelector(
         "#granular-optin-status").dataset.renderFrame)
     }));

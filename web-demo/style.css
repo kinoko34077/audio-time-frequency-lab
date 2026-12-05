@@ -1548,13 +1548,11 @@ body.model-lab:not([data-legacy-tools="1"]) #audio-lab .model-essential-grid .la
   display:flex;flex-direction:column;gap:5px
 }
 body.model-lab:not([data-legacy-tools="1"]) #audio-lab .model-essential-grid .lab-inertia-control{
-  display:grid;grid-template-columns:max-content 5ch minmax(0,1fr);
+  display:grid;grid-template-columns:max-content 44px minmax(0,1fr);
   align-items:center;gap:10px;margin:6px 0 0;color:#b7cfcd;font-size:12px
 }
-body.model-lab:not([data-legacy-tools="1"]) #audio-lab .lab-inertia-control output{
-  color:#80e4c4;font-variant-numeric:tabular-nums;
-  /* U14: reserve the full 0–300% value column independent of digit count. */
-  width:100%;min-width:0;text-align:right;white-space:nowrap
+body.model-lab:not([data-legacy-tools="1"]) #audio-lab .lab-inertia-control .inline-number{
+  width:100%;min-width:0;justify-content:flex-end;color:#80e4c4
 }
 body.model-lab:not([data-legacy-tools="1"]) #audio-lab .lab-inertia-control input{
   width:100%;min-width:0;accent-color:#65dbba
@@ -1715,6 +1713,10 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 body.model-lab .inline-number input[type=number][readonly]{border-bottom-color:transparent;background:transparent;box-shadow:none}
 body.model-lab .inline-number input[type=number]:not([readonly]):not(:disabled){border-bottom-color:transparent;background:#10262d;box-shadow:inset 0 0 0 1px #6ccbb3;border-radius:3px;cursor:text}
 body.model-lab .inline-number input[type=number][readonly]:focus-visible{outline:1px dotted #6ccbb3;outline-offset:-2px}
+@media(pointer:coarse){
+  body.model-lab .inline-number input[type=number]:not([readonly]):not(:disabled),
+  body.model-lab #elapsed-edit:not([hidden]){font-size:16px}
+}
 
 /* One shared transport surface, unchanged play/shuttle targets. */
 .player-output-level{position:relative;flex:0 0 36px;width:36px;min-width:36px;margin:0;overflow:visible}

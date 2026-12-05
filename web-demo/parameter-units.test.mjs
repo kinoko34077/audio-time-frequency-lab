@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,
+import {compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,formatFixedDecimal,
  semitonesToRatio,ratioToSemitones} from "./parameter-units.mjs";
 test("canonical Hz <-> note+cents uses a stable A4 reference and direct decimal cents",()=>{
  assert.equal(noteCentsToHz("A4"),440);
@@ -30,4 +30,14 @@ test("display units are typed and never change the canonical DSP number",()=>{
  assert.equal(formatView(2,"semitones",{id:"pitch-ratio"}),12);
  assert.throws(()=>parseView("50","percent",{id:"low"}),RangeError,
    "percent must not silently mean a linear share of Hz");
+});
+
+test("fixed decimal readouts preserve trailing zeros without rounding the canonical value",()=>{
+ const cases=[[0,"0.00"],[1,"1.00"],[-1.2,"-1.20"],[7.123456789012,"7.12"],[-12,"-12.00"],[12*Math.log2(1.237),"3.68"]];
+ for(const [value,expected] of cases){
+   assert.equal(formatFixedDecimal(value),expected);
+   assert.equal(formatFixedDecimal(value,6),value.toFixed(6));
+ }
+ assert.throws(()=>formatFixedDecimal(NaN),RangeError);
+ assert.throws(()=>formatFixedDecimal(Infinity),RangeError);
 });

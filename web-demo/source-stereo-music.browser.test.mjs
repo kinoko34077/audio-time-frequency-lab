@@ -662,8 +662,8 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
         const latest=a.events.filter(e=>e.dir==="rx"&&e.type==="progress").at(-1);
         const status=document.querySelector("#granular-optin-status")?.dataset;
         return {phase:p,nodeCount:a.nodeCount,
-          requested:{speed:Number(document.querySelector("#granular-speed-value").value),
-            pitch:Number(document.querySelector("#granular-pitch-value").value),
+          requested:{speed:Number(document.querySelector("#granular-speed-value").dataset.canonicalValue),
+            pitch:Number(document.querySelector("#granular-pitch-value").dataset.canonicalValue),
             a:Number(document.querySelector("#player-loop-a").value),
             b:Number(document.querySelector("#player-loop-b").value),
             loop:document.querySelector("#player-loop-enabled").checked},

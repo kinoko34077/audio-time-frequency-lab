@@ -485,7 +485,7 @@ if(PLAYER_GRANULAR_AVAILABLE){
     };
     wheelActions[k]=openWheel;
     input.addEventListener("keydown",event=>{
-      if(event.altKey&&event.key==="ArrowDown"){
+      if(input.readOnly&&event.altKey&&event.key==="ArrowDown"){
         event.preventDefault();openWheel();
       }
     });
@@ -2848,13 +2848,13 @@ const scrubInertiaOutput=$("#scrub-inertia-value");
 function updateScrubInertia(raw=scrubInertiaInput.value){
   scrubInertia=validScrubInertia(Number(raw));
   scrubInertiaInput.value=String(scrubInertia);
-  scrubInertiaOutput.value=scrubInertia+"%";
-  scrubInertiaOutput.textContent=scrubInertia+"%";
+  syncInlineNumber(scrubInertiaOutput,scrubInertia);
   try{localStorage.setItem(SCRUB_INERTIA_STORAGE_KEY,String(scrubInertia));}catch{}
 }
 scrubInertiaInput.value=String(scrubInertia);
 updateScrubInertia(scrubInertia);
 scrubInertiaInput.addEventListener("input",()=>updateScrubInertia());
+scrubInertiaOutput.addEventListener("change",()=>updateScrubInertia(scrubInertiaOutput.value));
 mountRangeStepButtons(scrubInertiaInput);
 controls.dry.addEventListener("click",()=>{
   state.processingRecovery=null;
@@ -2925,6 +2925,7 @@ async function load(file){
     if(state.rebuildTimer){clearTimeout(state.rebuildTimer);state.rebuildTimer=null;}
     if(state.offlineWorker){state.offlineWorker.terminate();state.offlineWorker=null;}
     const previousSource=state.source;
+    finishClockEdit(false);
     state.source=candidate;state.loadingSource=null;
     state.processingRecovery=null;candidate=null;
     previousSource?.dispose();

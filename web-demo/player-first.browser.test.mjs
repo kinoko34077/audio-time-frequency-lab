@@ -170,10 +170,10 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
         ?.dataset.renderRunning!=="true",{timeout:5000});
     };
     await holdTransport("#seek-forward",4);
-    assert.equal(await page.$eval("#granular-speed-value",node=>node.value),"1",
+    assert.equal(await page.$eval("#granular-speed-value",node=>node.dataset.canonicalValue),"1",
       "held 4x forward transport does not overwrite the configured speed");
     await holdTransport("#seek-backward",-4);
-    assert.equal(await page.$eval("#granular-speed-value",node=>node.value),"1",
+    assert.equal(await page.$eval("#granular-speed-value",node=>node.dataset.canonicalValue),"1",
       "held 4x reverse transport does not overwrite the configured speed");
     // U10: the actual Worklet must use 4x the configured magnitude, not
     // the old fixed +/-4. The forward/back buttons retain source direction.
@@ -197,7 +197,7 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
       for(const [selector,direction] of [["#seek-forward",1],["#seek-backward",-1]]){
         await centerSource();
         await holdTransport(selector,direction*magnitude);
-        assert.equal(await page.$eval("#granular-speed-value",el=>el.value),String(configured));
+        assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),String(configured));
       }
     }
     await setConfiguredSpeed(1);
@@ -246,7 +246,7 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
     });
     assert.equal(await page.$eval("#player-loop-a",el=>el.value),"1000");
     assert.equal(await page.$eval("#player-loop-b",el=>el.value),"3000");
-    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1234");
     await page.click("#play-main");
     await page.waitForFunction(()=>document.querySelector("#rt-telemetry")?.dataset.pcmTransport
       ==="granular-experimental",{timeout:20000});
@@ -358,8 +358,8 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
       "stale playing warning cannot mask an actual Worklet pause");
     const paused=await page.evaluate(()=>({
       frame:Number(document.querySelector("#wave-detail")?.getAttribute("aria-valuenow")),
-      speed:document.querySelector("#granular-speed-value")?.value,
-      pitch:document.querySelector("#granular-pitch-value")?.value,
+      speed:document.querySelector("#granular-speed-value")?.dataset.canonicalValue,
+      pitch:document.querySelector("#granular-pitch-value")?.dataset.canonicalValue,
       a:document.querySelector("#player-loop-a")?.value,
       b:document.querySelector("#player-loop-b")?.value,
       worklets:Number(document.querySelector("#rt-telemetry")?.dataset.pcmNodeStarts),
@@ -385,7 +385,7 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
     assert.equal(await page.$eval("#rt-telemetry",
       el=>Number(el.dataset.pcmNodeStarts)),starts,
       "main pause/resume must reuse the identical audio worklet");
-    assert.equal(await page.$eval("#granular-pitch-value",e=>e.value),"7.1234");
+    assert.equal(await page.$eval("#granular-pitch-value",e=>e.dataset.canonicalValue),"7.1234");
     await page.evaluate(()=>{
       const speed=document.getElementById("granular-speed-value");
       speed.value="0";speed.dispatchEvent(new Event("change",{bubbles:true}));
@@ -549,7 +549,7 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
     assert.ok(scratchSpeeds.some(v=>v>0.05),scratchSpeeds);
     assert.equal(scratchSpeeds.at(-1),1,
       "kinetic throw must restore canonical playback speed");
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"1",
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"1",
       "scrub override must not rewrite the user's saved speed");
     // Restore the existing R4 test's 0x baseline for later positional checks.
     await page.evaluate(()=>{
@@ -657,7 +657,7 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
     await page.$eval("#scrub-inertia",el=>{
       el.value="180";el.dispatchEvent(new Event("input",{bubbles:true}));
     });
-    assert.equal(await page.$eval("#scrub-inertia-value",el=>el.textContent),"180%");
+    assert.equal(await page.$eval("#scrub-inertia-value",el=>el.value),"180");
     assert.equal(await page.evaluate(()=>localStorage.getItem("audio-lab-scrub-inertia")),"180");
     assert.equal(await page.$eval("body",el=>el.dataset.mainTab),"player");
     assert.notEqual(await page.$eval("#audio-lab",el=>getComputedStyle(el).display),"none");
@@ -666,8 +666,8 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
       "processing settings use the header gear instead of a model tab");
     await page.click("#settings-close");
     await page.waitForFunction(()=>!document.querySelector("#settings-dialog")?.open);
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"0");
-    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"7.1234");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"0");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"7.1234");
     assert.equal(await page.$eval("#player-loop-a",el=>el.value),"8000");
     assert.equal(await page.$eval("#player-loop-b",el=>el.value),String(draggedB));
     assert.equal(await page.$eval("#rt-telemetry",el=>Number(el.dataset.pcmNodeStarts)),starts,
@@ -688,14 +688,14 @@ test("R4 default page: play recorded song, set precise A/B and speed/pitch, open
         loopSectionHidden:document.querySelector("#player-loop-controls")?.hidden,
         loopChecked:document.querySelector("#player-loop-enabled")?.checked,
         selectedTab:document.body.dataset.mainTab,
-        speed:document.querySelector("#granular-speed-value")?.value,
+        speed:document.querySelector("#granular-speed-value")?.dataset.canonicalValue,
         playerStatus:document.querySelector("#granular-optin-status")?.textContent,
         telemetry:{...document.querySelector("#rt-telemetry")?.dataset}
       }));
       console.log("R4_LOOP_SYNC_FAILURE "+JSON.stringify(state));
       throw error;
     }
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"-1.125");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"-1.125");
     assert.equal(await page.$eval("#player-loop-enabled",el=>el.checked),false);
     assert.equal(await page.$eval("#granular-optin-status",el=>el.dataset.renderLoopEnabled),
       "false","loop-off completion must match an actual rendered block");
@@ -917,7 +917,7 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     await set("player-loop-b","16000");
     await page.click("#main-tab-model");
     assert.equal(await page.$eval("#lab-model",el=>el.value),"granular");
-    assert.equal(await page.$eval("#granular-pitch-value",el=>el.value),"0.125");
+    assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"0.125");
     assert.equal(await page.$eval("#model-transport-host #play-main",el=>el.getClientRects().length>0),true);
     const movedTransport=await page.evaluate(()=>({
       playIcon:document.querySelector("#model-transport-host #play-main svg")
@@ -927,7 +927,7 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     }));
     assert.deepEqual(movedTransport,{playIcon:30,skipIcon:24},
       "shared transport SVGs keep compact dimensions after moving into the model tab");
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"1.237");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"1.237");
     await set("lab-model","live");
     try{
       await page.waitForFunction(()=>document.querySelector("#lab-status")?.textContent
@@ -936,8 +936,8 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
       const observed=await page.evaluate(()=>({
         model:document.querySelector("#lab-model").value,
         individual:document.querySelector("#lab-individual-periods").checked,
-        speed:document.querySelector("#granular-speed-value").value,
-        pitch:document.querySelector("#granular-pitch-value").value,
+        speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
+        pitch:document.querySelector("#granular-pitch-value").dataset.canonicalValue,
         status:document.querySelector("#lab-status").textContent,
         description:document.querySelector("#lab-model-description").textContent,
         compatibility:document.querySelector("#lab-model-compatibility").textContent
@@ -986,7 +986,7 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     const afterLongChange=await page.evaluate(()=>({
       starts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts),
       route:document.querySelector("#rt-telemetry").dataset.pcmTransport,
-      speed:document.querySelector("#granular-speed-value").value,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
       pitch:document.querySelector("#granular-optin-status").dataset.renderPitch,
       long:document.querySelector("#lab-long").value
     }));
@@ -1011,8 +1011,8 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
       ?.dataset.pcmTransport==="granular-experimental",{timeout:20000});
     await page.waitForFunction(()=>document.querySelector("#granular-optin-status")
       ?.dataset.renderRunning==="true",{timeout:20000});
-    assert.equal(await page.$eval("#granular-speed-value",e=>e.value),"1.237");
-    assert.equal(await page.$eval("#granular-pitch-value",e=>e.value),"0.125");
+    assert.equal(await page.$eval("#granular-speed-value",e=>e.dataset.canonicalValue),"1.237");
+    assert.equal(await page.$eval("#granular-pitch-value",e=>e.dataset.canonicalValue),"0.125");
     assert.equal(await page.$eval("#player-loop-a",e=>e.value),"5000");
     assert.equal(await page.$eval("#player-loop-b",e=>e.value),"16000");
     // One shared edit surface replaces the duplicate model-tab sliders.
@@ -1020,8 +1020,8 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     await set("granular-speed-value","1.5");
     await set("granular-pitch-value","0.7");
     await page.click("#main-tab-model");
-    assert.equal(await page.$eval("#granular-speed-value",e=>e.value),"1.5");
-    assert.equal(await page.$eval("#granular-pitch-value",e=>e.value),"0.7");
+    assert.equal(await page.$eval("#granular-speed-value",e=>e.dataset.canonicalValue),"1.5");
+    assert.equal(await page.$eval("#granular-pitch-value",e=>e.dataset.canonicalValue),"0.7");
     // Rust supports audible 0x on the shared source clock. Switching from
     // Granular must activate Rust's partial+residual DSP in the same node.
     await page.click("#main-tab-player");
@@ -1039,7 +1039,7 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     const rustAtZero=await page.evaluate(()=>({
       mode:document.querySelector("#rt-telemetry").dataset.pcmTransport,
       running:document.querySelector("#granular-optin-status").dataset.renderRunning,
-      speed:document.querySelector("#granular-speed-value").value,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
       stopDisabled:document.querySelector("#stop").disabled,
       nodeStarts:document.querySelector("#rt-telemetry").dataset.pcmNodeStarts
     }));
@@ -1057,7 +1057,7 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     await page.keyboard.press("ArrowRight");
     await page.waitForFunction(before=>document.querySelector("#granular-optin-status")
       ?.dataset.renderFrame!==before,{timeout:8000},frozenAt);
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"0",
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"0",
       "seek at audible 0x must preserve the selected speed");
     assert.equal(await page.$eval("#rt-telemetry",el=>el.dataset.pcmTransport),"rust-engine3-source-time");
     assert.equal(await page.evaluate(()=>window.__engineCreations.filter(e=>
@@ -1197,7 +1197,7 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
       const text=document.querySelector("#rt-indicator")?.textContent||"";
       return text.includes("モデル再生中")&&text.includes("PV");
     },{timeout:20000});
-    assert.equal(await page.$eval("#granular-speed-value",el=>el.value),"0");
+    assert.equal(await page.$eval("#granular-speed-value",el=>el.dataset.canonicalValue),"0");
     assert.match(await page.$eval("#lab-status",el=>el.textContent),/適用待ち/);
     assert.match(await page.$eval("#rt-telemetry",el=>el.textContent),/Worker/,
       "active Worker status remains visible beside the unapplied speed request");
@@ -1303,6 +1303,12 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     // source/loop until Apply. Reuse the actual touch and native controls.
     await page.click("#elapsed");await page.click("#elapsed");
     await page.waitForSelector("#elapsed-edit:not([hidden])",{visible:true});
+    const draftClock=await page.$eval("#elapsed-edit",el=>el.value);
+    await page.focus("#position-options");
+    assert.equal(await page.$eval("#elapsed-edit",el=>el.hidden),false,
+      "moving focus does not commit or dismiss position input");
+    assert.equal(await page.$eval("#elapsed-edit",el=>el.value),draftClock);
+    await page.focus("#elapsed-edit");
     await page.keyboard.press("Escape");
     assert.equal(await page.$eval("#elapsed-edit",el=>el.hidden),true);
     await page.click("#position-options");

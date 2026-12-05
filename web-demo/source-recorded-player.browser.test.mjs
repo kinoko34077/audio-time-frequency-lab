@@ -233,8 +233,8 @@ test("recorded CC0 upright piano goes through the real granular file picker and 
       {timeout:20000},priorRevision);
     const after=await page.evaluate(()=>({
       nodeStarts:Number(document.querySelector("#rt-telemetry").dataset.pcmNodeStarts),
-      speed:document.querySelector("#granular-speed-value").value,
-      pitch:document.querySelector("#granular-pitch-value").value,
+      speed:document.querySelector("#granular-speed-value").dataset.canonicalValue,
+      pitch:document.querySelector("#granular-pitch-value").dataset.canonicalValue,
       telemetry:document.querySelector("#rt-telemetry").textContent,
       sample:document.querySelector("#file-meta").textContent
     }));

@@ -57,7 +57,7 @@
         </select>
       </label>
       <div class="lab-field lab-inertia-control">
-        <label for="scrub-inertia">スクラブ慣性</label> <output id="scrub-inertia-value" for="scrub-inertia">150%</output>
+        <label for="scrub-inertia">スクラブ慣性</label> <span class="inline-number"><input id="scrub-inertia-value" type="number" min="0" max="300" step="10" value="150" inputmode="numeric" readonly enterkeyhint="done" aria-label="スクラブ慣性（%）">%</span>
         <input id="scrub-inertia" type="range" min="0" max="300" step="10" value="150" aria-label="スクラブ後の投げ慣性">
       </div>
     </div>
@@ -199,7 +199,7 @@
               <label id="granular-pitch-label" for="granular-pitch" tabindex="0" aria-haspopup="menu" title="長押し・右クリック・Shift+F10で音程を0半音に戻す">音程</label>
               <input id="granular-pitch" type="range" min="-12" max="12" step=".1" value="0" aria-label="音程の変更">
               <span class="inline-number"><input id="granular-pitch-value" type="number" min="-12" max="12" step="any" value="0.00" inputmode="decimal" aria-label="音程の精密入力（半音）" readonly enterkeyhint="done" data-display-digits="2"><span class="player-tune-unit" aria-hidden="true">半音</span></span>
-              <output id="granular-pitch-output" for="granular-pitch" hidden>0.0 半音</output>
+              <output id="granular-pitch-output" for="granular-pitch" hidden>0.00 半音</output>
             </div>
           </div>
           <p id="granular-rail-note" class="lab-note" aria-live="polite"></p>

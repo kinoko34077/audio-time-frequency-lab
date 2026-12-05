@@ -241,10 +241,10 @@ async function layoutEvidence(page,tag){
           element.dispatchEvent(new Event("input",{bubbles:true}));
           return {width,fits};
         };
-        const shortSpeed=measureRepresentativeValue("#granular-speed-value","1");
-        const representativeSpeed=measureRepresentativeValue("#granular-speed-value","-1.237");
-        const shortPitch=measureRepresentativeValue("#granular-pitch-value","0");
-        const representativePitch=measureRepresentativeValue("#granular-pitch-value","-12.0");
+        const shortSpeed=measureRepresentativeValue("#granular-speed-value","1.00");
+        const representativeSpeed=measureRepresentativeValue("#granular-speed-value","-1.24");
+        const shortPitch=measureRepresentativeValue("#granular-pitch-value","0.00");
+        const representativePitch=measureRepresentativeValue("#granular-pitch-value","-12.00");
         const actions=[...document.querySelectorAll("#main-player-panel #shared-transport>.actions button")]
           .filter(element=>getComputedStyle(element).display!=="none")
           .map(element=>({id:element.id,width:Math.round(element.getBoundingClientRect().width*100)/100,
@@ -254,14 +254,10 @@ async function layoutEvidence(page,tag){
           .map(element=>Math.round(element.getBoundingClientRect().width*100)/100);
         return {speedValue:width("#granular-speed-value"),pitchValue:width("#granular-pitch-value"),
           speedValueHeight:height("#granular-speed-value"),pitchValueHeight:height("#granular-pitch-value"),
-          speedTextFits:representativeSpeed.width>=requiredInputWidth("#granular-speed-value","-1.237"),
-          pitchTextFits:representativePitch.width>=requiredInputWidth("#granular-pitch-value","-12.0"),
-          speedInputTracksTextWidth:representativeSpeed.width<=
-              requiredInputWidth("#granular-speed-value","-1.237")+3&&
-            representativeSpeed.width>shortSpeed.width+10,
-          pitchInputTracksTextWidth:representativePitch.width<=
-              requiredInputWidth("#granular-pitch-value","-12.0")+3&&
-            representativePitch.width>shortPitch.width+10,
+          speedTextFits:representativeSpeed.width>=requiredInputWidth("#granular-speed-value","-1.24"),
+          pitchTextFits:representativePitch.width>=requiredInputWidth("#granular-pitch-value","-12.00"),
+          speedInputStableWidth:Math.abs(representativeSpeed.width-shortSpeed.width)<=.25,
+          pitchInputStableWidth:Math.abs(representativePitch.width-shortPitch.width)<=.25,
           speedNativeValueFits:representativeSpeed.fits,
           pitchNativeValueFits:representativePitch.fits,
           dryButton:width("#play-dry"),actions,loop,
@@ -336,13 +332,13 @@ async function layoutEvidence(page,tag){
     value.overviewClock.start==="0:00.0",
     "full-source start/end stay inside the overview without intercepting seeks: "+JSON.stringify(value.overviewClock));
   assert.equal(value.sliderAlignment,true,"speed and pitch sliders share the same left and right edges");
-  assert.ok(value.compactControlSizing.speedValue<=54&&value.compactControlSizing.pitchValue<=54,
+  assert.ok(value.compactControlSizing.speedValue<=62.25&&value.compactControlSizing.pitchValue<=62.25,
     "numeric values use widths sized for their visible precision: "+JSON.stringify(value.compactControlSizing));
   assert.ok(value.compactControlSizing.speedValueHeight<=38&&
     value.compactControlSizing.pitchValueHeight<=38&&
     value.compactControlSizing.speedTextFits&&value.compactControlSizing.pitchTextFits&&
-    value.compactControlSizing.speedInputTracksTextWidth&&
-    value.compactControlSizing.pitchInputTracksTextWidth&&
+    value.compactControlSizing.speedInputStableWidth&&
+    value.compactControlSizing.pitchInputStableWidth&&
     value.compactControlSizing.speedNativeValueFits&&value.compactControlSizing.pitchNativeValueFits,
     "compact numeric fields still show representative signed speed and pitch values: "+
       JSON.stringify(value.compactControlSizing));
