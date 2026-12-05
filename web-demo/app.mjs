@@ -1509,8 +1509,6 @@ waveSurface.addEventListener("pointerdown",e=>{
 if(PLAYER_GRANULAR_AVAILABLE){
   waveSurface.style.touchAction="none";
   $("#wave-hint").textContent="波形を押したまま動かしてスクラブ";
-  waveSurface.setAttribute("aria-label",
-    "波形をタップまたはドラッグして音源位置を移動");
   waveSurface.addEventListener("pointermove",e=>{
     if(activeWavePointer!==e.pointerId||!overviewGesture)return;
     const g=overviewGesture,now=performance.now(),frame=waveFrameFromPointer(e);
