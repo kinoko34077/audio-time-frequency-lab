@@ -90,7 +90,7 @@ export function createPlayerWaveEditor({
   let contentRevision=0,renderedContentRevision=-1,scheduledRefresh=0;
   let signalCanvas=null,signalShiftCanvas=null,signalFrame=NaN;
   let signalWidth=0,signalHeight=0,signalSpan=NaN;
-  let signalNeedsFullPaint=true;
+  let signalNeedsFullPaint=true,renderedPreviewAllowed=true;
   const signalDirtyRanges=new Map();
   const rulerLabelWidths=[];
   let markerHalfWidth=null;
@@ -351,7 +351,7 @@ export function createPlayerWaveEditor({
     if(detailFailedKey&&detailFailedKey!==key){
       // A different viewport can load again, so repaint any previously
       // unavailable strip with its now eligible temporary envelope.
-      detailFailedKey=null;detailRetriedKey=null;signalNeedsFullPaint=true;
+      detailFailedKey=null;detailRetriedKey=null;
     }
     desiredDetailRange={start:summaryStart,end:summaryEnd,blockFrames,
       readFrames,maxSummaryBins,key};
@@ -489,10 +489,7 @@ export function createPlayerWaveEditor({
           detailRetriedKey=failedKey;detailFailedKey=null;refresh(true);
         },160);
       }
-      // A terminal failure must clear the temporary envelope, including
-      // regions already present in the shifted raster. Keep the existing
-      // coalesced paint path instead of adding a second animation loop.
-      signalNeedsFullPaint=true;contentRevision++;scheduleRefresh();
+      contentRevision++;scheduleRefresh();
     }).finally(()=>{
       if(detailPending===requestToken){
         detailPending=null;
@@ -724,7 +721,8 @@ export function createPlayerWaveEditor({
     const dimensionsChanged=w!==lastWidth||h!==lastHeight;
     const spanChanged=spanFrames!==lastSpan;
     const contentChanged=contentRevision!==renderedContentRevision;
-    const changed=force||dimensionsChanged||spanChanged||contentChanged||positionChanged;
+    const changed=force||dimensionsChanged||spanChanged||contentChanged||positionChanged||
+      renderedPreviewAllowed!==previewAllowed();
     if(changed){
       lastFrame=c;lastSpan=spanFrames;lastWidth=w;lastHeight=h;
       const ratio=Math.min(devicePixelRatio||1,2);
@@ -766,8 +764,11 @@ export function createPlayerWaveEditor({
       const buffers=ensureSignalCanvases(width,height);
       if(contentChanged&&!signalNeedsFullPaint&&!signalDirtyRanges.size)
         signalNeedsFullPaint=true;
+      // A change in preview eligibility invalidates the entire cached raster,
+      // even if some precise bins arrived and only marked a dirty strip.
+      const allowPreview=previewAllowed();
       const signalBaseChanged=dimensionsChanged||signalNeedsFullPaint||
-        (force&&!spanChanged);
+        renderedPreviewAllowed!==allowPreview||(force&&!spanChanged);
       const signalUpdated=updateSignalBuffer(buffers,c,width,height,ratio,
         signalBaseChanged,positionChanged);
       context.clearRect(0,0,width,height);
@@ -839,7 +840,7 @@ export function createPlayerWaveEditor({
         context.lineTo(x,27*scale);context.stroke();
       }
       canvas.setAttribute("data-span-frames",String(spanFrames));
-      renderedContentRevision=contentRevision;
+      renderedContentRevision=contentRevision;renderedPreviewAllowed=allowPreview;
     }
     const {a,b}=onAB();
     const xA=boundsToX(a,c,w),xB=boundsToX(b,c,w);
