@@ -420,7 +420,7 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
         for(let i=0;i<32;i++)zoomOut.click();
         for(const frame of [0,sourceFrames/2,sourceFrames-1])measure("full",frame);
         // Same production editor, now an actual stereo sample source.
-        // No signal may be invented while the bounded PCM read is pending.
+        // The measured coarse envelope is visible while PCM is pending; it must not invent a stereo sample path.
         sourceFrames=128;position=64/rate;
         const colors=[[117,217,197],[143,184,255]];
         const hasColor=(fx,fy,index)=>{
@@ -445,12 +445,12 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
         editor.setSource(stereo,rate);
         for(let i=0;i<8;i++)zoomIn.click();
         editor.refresh(true);
-        const pending=!hasColor(.5,.3,0)&&!hasColor(.5,.7,1);
+        const pending=canvas.getAttribute("aria-busy")==="true"&&hasColor(.5,.3,0)&&hasColor(.5,.5,0)&&!hasColor(.5,.7,1);
         await new Promise(resolve=>setTimeout(resolve,180));
         editor.refresh(true);
         const samples={span:editor.spanFrames,mode:holder.dataset.waveformMode,
           legend:getComputedStyle(legend).display!=="none",label:zoomLabel.textContent,
-          pending,leftPoint:hasColor(.5,.3,0),rightPoint:hasColor(.5,.7,1),
+          pending,coarseCleared:!hasColor(.5,.5,0),leftPoint:hasColor(.5,.3,0),rightPoint:hasColor(.5,.7,1),
           leftConnection:hasColor(.75,.45,0),rightConnection:hasColor(.75,.55,1)};
         position=66/rate;editor.refresh(true);
         samples.silentPoint=hasColor(.5,.5,0)||hasColor(.5,.5,1);
@@ -494,7 +494,7 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
       "long/sample/edge ruler DOM coordinates: "+JSON.stringify(longRuler));
     const sample=longRuler.samples;
     assert.ok(sample.span===2&&sample.mode==="samples"&&sample.legend&&sample.label==="2 smp"&&
-      sample.pending&&sample.leftPoint&&sample.rightPoint&&sample.leftConnection&&sample.rightConnection&&
+      sample.pending&&sample.coarseCleared&&sample.leftPoint&&sample.rightPoint&&sample.leftConnection&&sample.rightConnection&&
       sample.silentPoint&&sample.outsideBlank,"actual stereo sample raster: "+JSON.stringify(sample));
     const {loading,failed,ready,empty}=longRuler.availability;
     assert.deepEqual([loading.value,loading.busy,loading.text],["loading","true",""]);
