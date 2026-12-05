@@ -972,3 +972,38 @@ test("temporary detail boundary feathers only the pending side",async()=>{
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
     else delete globalThis.devicePixelRatio;}
 });
+
+test("an obsolete retry cannot mask the new viewport's terminal failure",async()=>{
+  const reads=[];let activeReads=0;
+  const source={sourceFrames:48000*120,maxReadFrames:32768,
+    overviewPeaks:Array.from({length:96},()=>[-.6,.6]),
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){
+      activeReads++;reads.push({startFrame,count});
+      try{
+        const error=Error("test PCM failure");
+        if(reads.length===1)error.name="AbortError";
+        throw error;
+      }finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,30);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(reads.length,1);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"loading");
+    assert.ok(rig.waveSegments.length>0);
+    rig.setPosition(70);rig.editor.refresh();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(reads.length,2);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"unavailable");
+    assert.equal(rig.waveSegments.length,0);
+    await waitForReadQuiet(source,reads);
+    assert.equal(reads.length,2,"obsolete retry must not restart either viewport");
+    assert.equal(rig.wrap.dataset.waveformAvailability,"unavailable");
+  }finally{rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
+});
