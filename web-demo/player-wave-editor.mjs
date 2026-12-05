@@ -569,13 +569,15 @@ export function createPlayerWaveEditor({
       // left/right sample points or lines.
       const seam=PREVIEW_SEAM_CSS_PIXELS*ratio*spanFrames/width;
       context.fillStyle="#75d9c5";
-      for(let x=left;x<right;x++){
-        const end=Math.min(right,x+1);
-        const position=row.frame+.5+((x+end)/2-row.x)*spanFrames/width;
+      // Assign each backing column to its cell by pixel center. Drawing
+      // fractional one-pixel rectangles separately blends adjacent coverage
+      // twice and produces a faint striped envelope at high magnification.
+      for(let x=Math.ceil(left-.5);x<Math.ceil(right-.5);x++){
+        const position=row.frame+.5+(x+.5-row.x)*spanFrames/width;
         const display=sampledPeak(row.frame,row.frame+1,null,candidates,position,seam)??peak;
         const top=height/2-display[1]*height*.40;
         const bottom=height/2-display[0]*height*.40;
-        context.fillRect(x,top,end-x,Math.max(ratio,bottom-top));
+        context.fillRect(x,top,1,Math.max(ratio,bottom-top));
       }
     }
     const dots=width/spanFrames>=4*ratio;
