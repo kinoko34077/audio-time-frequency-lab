@@ -1,0 +1,19 @@
+{
+  "apps": [
+    {
+      "entry": "index.html",
+      "svg": "icon.svg",
+      "touch": "apple-touch-icon.png",
+      "png192": "icon-192.png",
+      "png512": "icon-512.png",
+      "manifest": "manifest.json",
+      "createManifest": {
+        "name": "Audio Time–Frequency Lab",
+        "short_name": "Audio Time–Frequency Lab",
+        "start_url": "./index.html",
+        "scope": "./",
+        "display": "standalone"
+      }
+    }
+  ]
+}

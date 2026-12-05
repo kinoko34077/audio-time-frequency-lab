@@ -785,7 +785,10 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             },start);
             assert.equal(hit.id,"scrub-inertia","native touch start must hit the rail: "+JSON.stringify(hit));
             await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[start]});
-            for(const fraction of [.26,.36,.29,.40,.25,.42,.30,.39]){
+            // Start a native drag beyond the browser touch-slop distance,
+            // then exercise repeated small movements across the digit boundary.
+            // Short oscillations alone can be classified as a stationary touch.
+            for(const fraction of [.65,.26,.36,.29,.40,.25,.42,.30,.39]){
               await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point(fraction)]});
               await new Promise(resolve=>setTimeout(resolve,45));
             }
