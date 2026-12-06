@@ -1687,12 +1687,16 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 .precision-step{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px}
 .precision-step button{padding:6px 9px}
 
-/* The stereo sample legend is present only at sample-resolved zoom. */
-.wave-sample-key{display:none;position:absolute;top:20px;left:6px;gap:6px;
-  z-index:6;pointer-events:none;font:11px/1.2 ui-monospace,monospace}
-.wave-detail-wrap[data-waveform-mode="samples"][data-waveform-channels="stereo"] .wave-sample-key{display:flex}
-.wave-sample-key span:first-child{color:#75d9c5}
-.wave-sample-key span:last-child{color:#8fb8ff}
+/* One small channel selector works at every waveform zoom level. */
+.wave-detail-wrap>.wave-channel-toggle{position:absolute;z-index:8;top:20px;left:5px;
+  min-width:40px;height:26px;padding:3px 7px;border:1px solid #78909355;
+  border-radius:6px;background:#071820f2;color:#e7f1ee;
+  font:700 11px/1 ui-monospace,monospace;touch-action:manipulation;
+  user-select:none;-webkit-user-select:none;opacity:1;transition:opacity 180ms ease}
+.wave-channel-toggle[data-idle="true"]{opacity:.2}
+.wave-channel-toggle:hover,.wave-channel-toggle:focus-visible{opacity:1!important}
+.wave-channel-toggle:focus-visible{outline:2px solid #ffd38a;outline-offset:1px}
+.wave-channel-toggle[hidden]{display:none!important}
 
 /* Read state is independent of transport, with no layout or hit-area shift. */
 .wave-data-status{display:none;position:absolute;bottom:7px;left:6px;z-index:6;

@@ -6,7 +6,7 @@
 import {scrubSpeed,releaseScrubSpeed} from "./scrub-kinetics.mjs";
 import {bindPressRepeat} from "./press-repeat.mjs";
 import {formatSourceTime} from "./player-display-clock.mjs";
-import {drawWaveformUnavailableBand} from "./waveform-range-peaks.mjs";
+import {drawWaveformUnavailableBand,WAVEFORM_CHANNEL_COLORS} from "./waveform-range-peaks.mjs";
 import {keyboardSourceFrame} from "./source-timeline.mjs";
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const DETAIL_READ_FRAMES=32_768;
@@ -18,14 +18,55 @@ const PREVIEW_SEAM_CSS_PIXELS=4;
 const amplitudeY=(value,height)=>height/2-value*height*.40;
 const smoothstep=t=>t*t*(3-2*t);
 const mixPeak=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+const channelizePeak=peak=>Array.isArray(peak?.[0])?peak:
+  Array.isArray(peak)&&peak.length===2&&peak.every(Number.isFinite)?[peak]:null;
+const mixChannelPeaks=(a,b,t)=>{
+  const left=channelizePeak(a),right=channelizePeak(b);
+  return left&&right&&left.length===right.length?
+    left.map((peak,index)=>mixPeak(peak,right[index],t)):left;
+};
+function unionChannelPeaks(peaks){
+  if(!peaks?.length)return null;
+  let low=1,high=-1;
+  for(const peak of peaks){
+    if(!peak)continue;
+    low=Math.min(low,peak[0]);high=Math.max(high,peak[1]);
+  }
+  return high===-1&&low===1?null:[low,high];
+}
+function combineChannelPeaks(entries,expectedCount){
+  let count=expectedCount;
+  if(!count)count=entries.find(entry=>Array.isArray(entry)&&
+    Array.isArray(entry[0]))?.length??0;
+  if(!count)return null;
+  const result=Array.from({length:count},()=>[1,-1]);
+  let complete=false,missing=false;
+  for(const entry of entries){
+    const channels=count===1&&Array.isArray(entry)&&entry.length===2&&
+      entry.every(Number.isFinite)?[entry]:entry;
+    if(!Array.isArray(channels)||channels.length!==count||
+       !channels.every(peak=>Array.isArray(peak)&&peak.length===2)){
+      missing=true;continue;
+    }
+    complete=true;
+    for(let channel=0;channel<count;channel++){
+      result[channel][0]=Math.min(result[channel][0],channels[channel][0]);
+      result[channel][1]=Math.max(result[channel][1],channels[channel][1]);
+    }
+  }
+  if(!complete)return null;
+  return {peaks:result.map(([low,high])=>
+    high===-1&&low===1?[0,0]:[low,high]),missing};
+}
 // Interpolate measured neighboring bin centers, never bridge an unread bin.
 // The interpolated envelope is not inserted into either peak cache.
 function interpolatePreviewPeak(at,coordinate,fallback){
-  const current=at(Math.floor(coordinate));
+  const current=channelizePeak(at(Math.floor(coordinate)));
   if(!current)return fallback;
   const left=Math.floor(coordinate-.5),fraction=coordinate-.5-left;
-  const a=at(left),b=at(left+1);
-  return a&&b?mixPeak(a,b,smoothstep(fraction)):current;
+  const a=channelizePeak(at(left)),b=channelizePeak(at(left+1));
+  return a&&b&&a.length===b.length?
+    mixChannelPeaks(a,b,smoothstep(fraction)):current;
 }
 // Source-anchored time grid: choose a stable interval for the current zoom,
 // then move the actual frame positions through the viewport. Never rewrite
@@ -56,37 +97,43 @@ export function sourceRulerTicks(centerFrame,spanFrames,sourceFrames,rate,capaci
 }
 function peakHierarchy(channels){
   const n=channels[0].length,block=256,count=Math.ceil(n/block);
-  const low=new Float32Array(count),high=new Float32Array(count);
+  const channelLevels=channels.map(()=>({low:new Float32Array(count),high:new Float32Array(count)}));
   for(let k=0;k<count;k++){
-    let lo=1,hi=-1;
-    for(let i=k*block;i<Math.min(n,(k+1)*block);i++){
-      for(const channel of channels){
-        const value=channel[i];
+    for(let channel=0;channel<channels.length;channel++){
+      let lo=1,hi=-1;
+      for(let i=k*block;i<Math.min(n,(k+1)*block);i++){
+        const value=channels[channel][i];
         if(value<lo)lo=value;
         if(value>hi)hi=value;
       }
+      channelLevels[channel].low[k]=lo;
+      channelLevels[channel].high[k]=hi;
     }
-    low[k]=lo;high[k]=hi;
   }
-  const levels=[{block,low,high}];
-  while(levels.at(-1).low.length>1){
-    const last=levels.at(-1),size=Math.ceil(last.low.length/2);
-    const nextLo=new Float32Array(size),nextHi=new Float32Array(size);
-    for(let i=0;i<size;i++){
-      const a=i*2,b=Math.min(last.low.length-1,a+1);
-      nextLo[i]=Math.min(last.low[a],last.low[b]);
-      nextHi[i]=Math.max(last.high[a],last.high[b]);
-    }
-    levels.push({block:last.block*2,low:nextLo,high:nextHi});
+  const levels=[{block,channels:channelLevels}];
+  while(levels.at(-1).channels[0].low.length>1){
+    const last=levels.at(-1),size=Math.ceil(last.channels[0].low.length/2);
+    const nextChannels=last.channels.map(previous=>{
+      const low=new Float32Array(size),high=new Float32Array(size);
+      for(let i=0;i<size;i++){
+        const a=i*2,b=Math.min(previous.low.length-1,a+1);
+        low[i]=Math.min(previous.low[a],previous.low[b]);
+        high[i]=Math.max(previous.high[a],previous.high[b]);
+      }
+      return {low,high};
+    });
+    levels.push({block:last.block*2,channels:nextChannels});
   }
   return levels;
 }
 export function createPlayerWaveEditor({
   canvas,wrap,overviewSelection,overviewViewport=null,markerA,markerB,zoomIn,zoomOut,zoomLabel,
+  channelToggle=null,onChannelViewChange=()=>{},
   rulerTicks=[],getMarkers=()=>[],getPosition,onPosition,onStart,onAB,onScrubState,
   onScrubMotion=()=>{},
   continuousRefresh=false
 }){
+  let channelView="aggregate",channelFadeTimer=null;
   let channels=null,source=null,detailBuckets=new Map(),detailLevels=new Map(),
     detailBlockFrames=0;
   let detailPending=null,desiredDetailRange=null;
@@ -113,6 +160,64 @@ export function createPlayerWaveEditor({
   let lastFrame=NaN,lastSpan=NaN,lastWidth=0,lastHeight=0;
   const pointers=new Map();
   let gesture=null,dragged=false,active=false;
+  function updateChannelToggle(){
+    if(!channelToggle)return;
+    channelToggle.textContent=channelView;
+    channelToggle.setAttribute?.("aria-label","波形表示: "+
+      (channelView==="LR"?"左右":channelView==="L"?"左":"右"));
+    channelToggle.title=channelView==="LR"?"左右チャンネルを表示（押して切替）":
+      channelView==="L"?"左チャンネルを表示（押して切替）":
+        "右チャンネルを表示（押して切替）";
+    if(channelToggle.dataset)channelToggle.dataset.channelView=channelView;
+  }
+  function revealChannelToggle(){
+    if(!channelToggle||channelToggle.hidden)return;
+    if(channelToggle.dataset)channelToggle.dataset.idle="false";
+    if(channelFadeTimer!==null)clearTimeout(channelFadeTimer);
+    channelFadeTimer=setTimeout(()=>{
+      channelFadeTimer=null;
+      if(channelToggle.dataset)channelToggle.dataset.idle="true";
+    },3000);
+    channelFadeTimer?.unref?.();
+  }
+  function setChannelView(next){
+    if(!["LR","L","R"].includes(next)||next===channelView)return;
+    channelView=next;updateChannelToggle();
+    signalNeedsFullPaint=true;signalDirtyRanges.clear();contentRevision++;
+    scheduleRefresh();onChannelViewChange();revealChannelToggle();
+  }
+  function configureChannelView(){
+    const count=source?.channelCount??channels?.length??0;
+    const available=frames>0&&count===2;
+    channelView=available?"LR":"aggregate";
+    if(channelToggle)channelToggle.hidden=!available;
+    updateChannelToggle();
+    if(available)revealChannelToggle();
+    else if(channelFadeTimer!==null){clearTimeout(channelFadeTimer);channelFadeTimer=null;}
+  }
+  for(const name of ["pointerenter","pointerdown","focusin"])
+    channelToggle?.addEventListener(name,revealChannelToggle);
+  channelToggle?.addEventListener("click",()=>{
+    setChannelView(channelView==="LR"?"L":channelView==="L"?"R":"LR");
+    revealChannelToggle();
+  });
+  wrap.addEventListener?.("pointerenter",revealChannelToggle);
+  wrap.addEventListener?.("pointerdown",revealChannelToggle);
+  function displayedChannelIndexes(count){
+    if(channelView==="L")return count>0?[0]:[];
+    if(channelView==="R")return count>1?[1]:[];
+    if(channelView==="LR")return count>1?[0,1]:[];
+    return Array.from({length:Math.min(2,count)},(_,index)=>index);
+  }
+  function displayedPeak(peaks,index){
+    return index===-1?unionChannelPeaks(peaks):peaks?.[index]??null;
+  }
+  function signalChannelIndexes(count){
+    if(channelView==="L")return [0];
+    if(channelView==="R")return [1];
+    if(channelView==="LR")return [0,1];
+    return [-1];
+  }
   function applyPinchMidpoint(g,mid){
     const midpointDelta=mid-g.lastMid;
     g.framePosition=clamp(g.framePosition-
@@ -193,6 +298,7 @@ export function createPlayerWaveEditor({
     if(overviewViewport)overviewViewport.hidden=!frames;
     markerHalfWidth=null;
     levels=channels&&frames?peakHierarchy(channels):null;
+    configureChannelView();
     spanFrames=Math.max(2,Math.min(frames,rate*12));
     lastFrame=NaN;lastSpan=NaN;refresh(true);
   }
@@ -222,11 +328,12 @@ export function createPlayerWaveEditor({
       const gap=Math.max(0,bucket*block-position,position-(bucket+1)*block);
       if(gap<distance){nearest=exact;distance=gap;}
     }
-    return nearest?mixPeak(peak,nearest,smoothstep(1-distance/seamFrames)):peak;
+    return nearest?mixChannelPeaks(peak,nearest,smoothstep(1-distance/seamFrames)):peak;
   }
   function sampledPeak(from,to,level,detailCandidates,position=(from+to)/2,seamFrames=0){
     if(to<=from)return null;
-    let low=1,high=-1;
+    const channelCount=source?.channelCount??channels?.length??
+      level?.channels?.length??1;
     if(source){
       if(detailBlockFrames>0){
         // A finer resolution retained from the previous zoom level can cover
@@ -238,19 +345,20 @@ export function createPlayerWaveEditor({
           const begin=Math.floor(from/blockFrames);
           const end=Math.floor((to-1)/blockFrames);
           if(end-begin>256)continue;
-          let complete=true,levelLow=1,levelHigh=-1;
+          let complete=true;const ranges=[];
           for(let bucket=begin;bucket<=end;bucket++){
             const peak=buckets.get(bucket);
             if(!peak){complete=false;break;}
-            levelLow=Math.min(levelLow,peak[0]);
-            levelHigh=Math.max(levelHigh,peak[1]);
+            ranges.push(peak);
           }
           if(complete){
-            const peak=[levelLow,levelHigh];
+            const result=combineChannelPeaks(ranges,channelCount);
+            if(!result||result.missing)continue;
+            const peak=result.peaks;
             if(!detailUsesOverview&&blockFrames>detailBlockFrames&&to-from<=blockFrames)
-              return softenPreviewBoundary(interpolatePreviewPeak(
-                index=>buckets.get(index),position/blockFrames,peak),position,seamFrames);
-            return peak;
+              return {peaks:softenPreviewBoundary(interpolatePreviewPeak(
+                index=>buckets.get(index),position/blockFrames,peak),position,seamFrames),missing:false};
+            return {peaks:peak,missing:false};
           }
         }
       }
@@ -262,39 +370,49 @@ export function createPlayerWaveEditor({
            Math.ceil(frames/peaks.length)>detailBlockFrames)return null;
         const begin=clamp(Math.floor(from*peaks.length/frames),0,peaks.length-1);
         const end=clamp(Math.floor((to-1)*peaks.length/frames),begin,peaks.length-1);
-        let hasPeak=false,missing=false;
+        let missing=false;const ranges=[];
         for(let i=begin;i<=end;i++){
           const peak=peaks[i];if(!peak){missing=true;continue;}
-          hasPeak=true;
-          low=Math.min(low,peak[0]);high=Math.max(high,peak[1]);
+          ranges.push(peak);
         }
-        if(!hasPeak)return null;
+        const result=combineChannelPeaks(ranges,channelCount);
+        if(!result)return null;
+        missing||=result.missing;
         const blockFrames=frames/peaks.length;
         if(!missing&&!detailUsesOverview&&blockFrames>detailBlockFrames&&to-from<=blockFrames)
-          return softenPreviewBoundary(interpolatePreviewPeak(
-            index=>peaks[index],position/blockFrames,[low,high]),position,seamFrames);
-        return [low,high,missing];
+          return {peaks:softenPreviewBoundary(interpolatePreviewPeak(
+            index=>peaks[index],position/blockFrames,result.peaks),position,seamFrames),missing:false};
+        return {peaks:result.peaks,missing};
       }else return null;
     }else if(!channels)return null;
     else if(level){
       // Coarse hierarchy bins deliberately include partial border samples:
       // their visual envelope is conservative, and no raw whole-song scan is
       // repeated on each playback animation frame.
-      const begin=clamp(Math.floor(from/level.block),0,level.low.length-1);
-      const end=clamp(Math.floor((to-1)/level.block),begin,level.low.length-1);
-      for(let i=begin;i<=end;i++){
-        low=Math.min(low,level.low[i]);high=Math.max(high,level.high[i]);
-      }
+      const begin=clamp(Math.floor(from/level.block),0,level.channels[0].low.length-1);
+      const end=clamp(Math.floor((to-1)/level.block),begin,level.channels[0].low.length-1);
+      const peaks=level.channels.map(channel=>{
+        let low=1,high=-1;
+        for(let i=begin;i<=end;i++){
+          low=Math.min(low,channel.low[i]);high=Math.max(high,channel.high[i]);
+        }
+        return [low===1&&high===-1?0:low,high===-1&&low===1?0:high];
+      });
+      return {peaks,missing:false};
     }else{
-      for(let i=from;i<to;i++){
-        for(const channel of channels){
+      const peaks=channels.map(channel=>{
+        let low=1,high=-1;
+        for(let i=from;i<to;i++){
           const value=channel[i];
           if(value<low)low=value;
           if(value>high)high=value;
         }
-      }
+        return [low===1&&high===-1?0:low,high===-1&&low===1?0:high];
+      });
+      return {peaks,missing:false};
     }
-    return [low===1&&high===-1?0:low,high===-1&&low===1?0:high];
+    /* istanbul ignore next */
+    return null;
   }
   function requestDetail(start,end){
     if(!source)return;
@@ -418,6 +536,8 @@ export function createPlayerWaveEditor({
            detailBlockFrames!==blockFrames)return;
         if(range?.startFrame!==chunkStart||!Array.isArray(range.channels)||
            !range.channels.length||
+           (Number.isSafeInteger(reader.channelCount)&&
+             range.channels.length!==reader.channelCount)||
            !range.channels.every(channel=>channel instanceof Float32Array&&
              channel.length===count))
           throw Error('progressive waveform source returned an invalid PCM range');
@@ -434,20 +554,17 @@ export function createPlayerWaveEditor({
           const bucketStart=index*blockFrames;
           const offset=bucketStart-chunkStart;
           const length=Math.min(blockFrames,frames-bucketStart);
-          let low=1,high=-1;
-          for(const channel of range.channels){
+          // Keep one measured envelope per channel in the existing bounded
+          // detail cache. A one-frame bin is already its exact sample value.
+          const peak=range.channels.map(channel=>{
+            let low=1,high=-1;
             for(let sample=offset;sample<offset+length;sample++){
               const value=channel[sample];
               if(value<low)low=value;
               if(value>high)high=value;
             }
-          }
-          const peak=low===1&&high===-1?[0,0]:[low,high];
-          // At a one-sample bin, retain channel identity from the same
-          // bounded read. The first two entries remain the aggregate peak.
-          // No parallel PCM cache, extra read or synthesized channel.
-          if(blockFrames===1)for(const channel of range.channels)
-            peak.push(channel[offset]);
+            return low===1&&high===-1?[0,0]:[low,high];
+          });
           detailBuckets.set(index,peak);
           if(index>=visibleFirstBucket&&index<visibleAfterLastBucket){
             visiblePeaksChanged=true;
@@ -548,46 +665,53 @@ export function createPlayerWaveEditor({
     const rows=[];
     for(let frame=first;frame<=last;frame++){
       const peak=buckets?.get(frame);
-      const values=source?(peak&&peak.length>2?peak.slice(2):null):
+      const values=source?(Array.isArray(peak)&&peak.every(channel=>
+        Array.isArray(channel)&&channel.length===2)?peak.map(channel=>channel[0]):null):
         channels?.map(channel=>channel[frame]);
       rows.push({frame,x:boundsToX(frame,c,width),values});
     }
-    const count=Math.min(2,source?.channelCount??channels?.length??
-      Math.max(1,...rows.map(row=>row.values?.length??0)));
+    const count=source?.channelCount??channels?.length??
+      Math.max(1,...rows.map(row=>row.values?.length??0));
+    const selected=displayedChannelIndexes(count);
     // Draw only the missing cells from the already measured envelope.
     // Exact L/R sample paths still break at every missing point.
     const half=width/spanFrames/2;
     const candidates=source?detailPeakCandidates():[];
     for(const row of rows){
-      if(row.values?.length)continue;
+      if(selected.length&&selected.every(channel=>
+        Number.isFinite(row.values?.[channel])))continue;
       const left=Math.max(0,row.x-half,boundsToX(0,c,width));
       const right=Math.min(width,row.x+half,boundsToX(frames,c,width));
       if(right<=left)continue;
       const peak=source&&previewAllowed()?
         sampledPeak(row.frame,row.frame+1,null,candidates):null;
-      if(!peak||peak[2]===true)
+      if(!peak||peak.missing||selected.some(channel=>!peak.peaks?.[channel]))
         drawWaveformUnavailableBand(context,left,right,height,ratio);
-      if(!peak)continue;
+      if(!peak?.peaks)continue;
       // In a magnified sample cell, interpolate the envelope per backing
       // pixel rather than drawing one enlarged rectangle. Still no fake
       // left/right sample points or lines.
       const seam=PREVIEW_SEAM_CSS_PIXELS*ratio*spanFrames/width;
-      context.fillStyle="#75d9c5";
       // Assign each backing column to its cell by pixel center. Drawing
       // fractional one-pixel rectangles separately blends adjacent coverage
       // twice and produces a faint striped envelope at high magnification.
       for(let x=Math.ceil(left-.5);x<Math.ceil(right-.5);x++){
         const position=row.frame+.5+(x+.5-row.x)*spanFrames/width;
-        const display=sampledPeak(row.frame,row.frame+1,null,candidates,position,seam)??peak;
-        const top=amplitudeY(display[1],height);
-        const bottom=amplitudeY(display[0],height);
-        context.fillRect(x,top,1,Math.max(ratio,bottom-top));
+        const display=sampledPeak(row.frame,row.frame+1,null,candidates,position,seam);
+        for(const channel of selected){
+          const pair=display?.peaks?.[channel]??peak.peaks[channel];
+          if(!pair)continue;
+          context.fillStyle=WAVEFORM_CHANNEL_COLORS[channel]??WAVEFORM_CHANNEL_COLORS[0];
+          const top=amplitudeY(pair[1],height);
+          const bottom=amplitudeY(pair[0],height);
+          context.fillRect(x,top,1,Math.max(ratio,bottom-top));
+        }
       }
     }
     const dots=width/spanFrames>=4*ratio;
     const radius=Math.max(1,1.5*ratio);
-    for(let channel=0;channel<count;channel++){
-      const color=channel===0?"#75d9c5":"#8fb8ff";
+    for(const channel of selected){
+      const color=WAVEFORM_CHANNEL_COLORS[channel]??WAVEFORM_CHANNEL_COLORS[0];
       context.strokeStyle=color;context.lineWidth=Math.max(1,ratio);
       context.beginPath();let connected=false;
       for(const row of rows){
@@ -626,8 +750,9 @@ export function createPlayerWaveEditor({
     const level=levels&&samplesPerPixel>=256?
       levels.slice().reverse().find(x=>x.block<=samplesPerPixel*1.6)||levels[0]:null;
     const detailCandidates=source?detailPeakCandidates():[];
-    context.strokeStyle="#75d9c5";context.lineWidth=Math.max(1,ratio);
-    context.beginPath();
+    const count=source?.channelCount??channels?.length??level?.channels?.length??2;
+    const selected=signalChannelIndexes(count);
+    const columns=[];
     let missingStart=null;
     const closeMissing=x=>{
       if(missingStart!==null)drawWaveformUnavailableBand(context,missingStart,x,height,ratio);
@@ -646,17 +771,27 @@ export function createPlayerWaveEditor({
       const to=clamp(Math.ceil(pixelEnd),from+1,frames);
       const peak=sampledPeak(from,to,level,detailCandidates,
         (pixelStart+pixelEnd)/2,PREVIEW_SEAM_CSS_PIXELS*ratio*samplesPerPixel);
-      if(!peak||peak[2]===true){
+      const display=selected.map(channel=>peak?.peaks?
+        displayedPeak(peak.peaks,channel):null);
+      if(!peak||peak.missing||display.some(channel=>!channel)){
         if(missingStart===null)missingStart=x;
-        if(!peak)continue;
       }else closeMissing(x);
-      const [lo,hi]=peak;
-      const y1=amplitudeY(hi,height),y2=amplitudeY(lo,height);
-      context.moveTo(x,Math.min(y1,y2));
-      context.lineTo(x,Math.max(y1+ratio,y2+ratio));
+      columns.push({x,display});
     }
     closeMissing(drawTo);
-    context.stroke();context.restore();
+    for(let channel=0;channel<selected.length;channel++){
+      const index=selected[channel];
+      context.strokeStyle=index===1?WAVEFORM_CHANNEL_COLORS[1]:WAVEFORM_CHANNEL_COLORS[0];
+      context.lineWidth=Math.max(1,ratio);context.beginPath();
+      for(const column of columns){
+        const peak=column.display[channel];if(!peak)continue;
+        const y1=amplitudeY(peak[1],height),y2=amplitudeY(peak[0],height);
+        context.moveTo(column.x,Math.min(y1,y2));
+        context.lineTo(column.x,Math.max(y1+ratio,y2+ratio));
+      }
+      context.stroke();
+    }
+    context.restore();
   }
   function updateSignalBuffer(buffers,c,width,height,ratio,baseChanged,positionChanged){
     if(!buffers)return false;
@@ -1155,6 +1290,7 @@ export function createPlayerWaveEditor({
     });
   }
   bindZoomButton(zoomIn,1);bindZoomButton(zoomOut,-1);
-  return {setSource,refresh,refreshOverview,get spanFrames(){return spanFrames;},
+  return {setSource,refresh,refreshOverview,getChannelView:()=>channelView,
+    get spanFrames(){return spanFrames;},
     get isScrubbing(){return active;}};
 }
