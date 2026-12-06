@@ -1405,7 +1405,9 @@ function updateEngineInfo(){
 }
 
 function drawAudio(){
-  drawOverviewPeaks($("#wave"),state.overviewPeaks,{source:state.source,distinguishUnavailable:true});
+  drawOverviewPeaks($("#wave"),state.overviewPeaks,{source:state.source,
+    distinguishUnavailable:true,
+    channelView:detailWaveEditor?.getChannelView()??"aggregate"});
 }
 async function sampleSourceOverview(source){
   return buildWaveformOverview(source,{
@@ -1600,6 +1602,7 @@ if(PLAYER_GRANULAR_AVAILABLE){
 detailWaveEditor=createPlayerWaveEditor({
   canvas:$("#wave-detail"),wrap:document.querySelector(".wave-detail-wrap"),
   overviewSelection:$("#wave-overview-selection"),overviewViewport:$("#wave-overview-viewport"),
+  channelToggle:$("#wave-channel-toggle"),onChannelViewChange:drawAudio,
   markerA:$("#wave-a-marker"),markerB:$("#wave-b-marker"),
   zoomIn:$("#wave-zoom-in"),zoomOut:$("#wave-zoom-out"),
   zoomLabel:$("#wave-zoom-label"),

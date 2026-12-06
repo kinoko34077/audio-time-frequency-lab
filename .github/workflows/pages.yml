@@ -127,6 +127,10 @@ jobs:
         if: always()
         run: |
           node --test web-demo/player-visual.browser.test.mjs
+      - name: Native Chrome stereo L/R waveform selector and interaction contract
+        if: always()
+        run: |
+          node --test web-demo/player-channel-view.browser.test.mjs
       - name: Coalesce waveform paints during progressive PCM loading
         if: always()
         run: |

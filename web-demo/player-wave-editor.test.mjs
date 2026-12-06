@@ -2,13 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createPlayerWaveEditor,sourceRulerTicks} from "./player-wave-editor.mjs";
 
-function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],guideLabels=[]){
+function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],guideLabels=[],channelSegments=[]){
   let lastPoint=null,fullClears=0,dash=[];
   return new Proxy({}, {get:(target,key)=>{
     if(key==="clearRect")return (x,_y,width)=>{
-      if(x<=0&&width>=getWidth()){segments.length=0;guides.length=0;guideLabels.length=0;fullClears++;}
+      if(x<=0&&width>=getWidth()){
+        segments.length=0;channelSegments.length=0;guides.length=0;guideLabels.length=0;fullClears++;
+      }
       else for(let i=segments.length-1;i>=0;i--)
         if(segments[i].x>=x&&segments[i].x<x+width)segments.splice(i,1);
+      if(x>0||width<getWidth())for(let i=channelSegments.length-1;i>=0;i--)
+        if(channelSegments[i].x>=x&&channelSegments[i].x<x+width)channelSegments.splice(i,1);
       for(let i=previewRects.length-1;i>=0;i--)
         if(previewRects[i].x<x+width&&previewRects[i].x+previewRects[i].width>x)previewRects.splice(i,1);
       lastPoint=null;
@@ -25,6 +29,8 @@ function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],
     if(key==="beginPath")return ()=>{lastPoint=null;};
     if(key==="moveTo")return (x,y)=>{lastPoint={x,y};};
     if(key==="lineTo")return (x,y)=>{
+      if(["#75d9c5","#8fb8ff"].includes(target.strokeStyle)&&lastPoint)
+        channelSegments.push({color:target.strokeStyle,x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
       if(target.strokeStyle==="#75d9c5"&&lastPoint)
         segments.push({x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
       if(["#33595f99","#33595f66","#33595f40"].includes(target.strokeStyle)&&lastPoint)
@@ -40,7 +46,8 @@ function makeEditor(source,position=.5,callbacks={}){
   const noop=()=>{};
   let currentPosition=position;
   const waveSegments=[],previewRects=[],guides=[],guideLabels=[];let canvas;
-  const context=makeDrawingContext(waveSegments,()=>canvas.width,previewRects,guides,guideLabels);
+  const channelSegments=[];
+  const context=makeDrawingContext(waveSegments,()=>canvas.width,previewRects,guides,guideLabels,channelSegments);
   const listeners=new Map();
   canvas={isConnected:true,clientWidth:320,clientHeight:120,width:0,height:0,
     addEventListener:(name,handler)=>listeners.set(name,handler),
@@ -50,12 +57,15 @@ function makeEditor(source,position=.5,callbacks={}){
   context.canvas=canvas;
   const node=()=>{
     const handlers=new Map();
-    return {hidden:false,style:{},textContent:"",
+    const attributes={};
+    return {hidden:false,style:{},textContent:"",dataset:{},attributes,
       addEventListener:(name,handler)=>handlers.set(name,handler),
+      setAttribute:(name,value)=>{attributes[name]=value;},
       dispatch:(name,event)=>handlers.get(name)?.(event),
       click:()=>handlers.get("click")?.({detail:0})};
   };
   const zoomIn=node(),zoomOut=node();
+  const channelToggle=node();
   const wrap={dataset:{},removeAttribute:noop};
   const overviewSelection={style:{}};
   const markerNode=edge=>{
@@ -69,15 +79,16 @@ function makeEditor(source,position=.5,callbacks={}){
   };
   const editor=createPlayerWaveEditor({canvas,wrap,overviewSelection,
     markerA:markerNode("a"),markerB:markerNode("b"),zoomIn,zoomOut,zoomLabel:node(),
+    channelToggle,onChannelViewChange:callbacks.onChannelViewChange,
     visibleStart:node(),visibleEnd:node(),getPosition:()=>currentPosition,
     onPosition:(value,options)=>{
       currentPosition=value;callbacks.onPosition?.(value,options);
     },onStart:callbacks.onStart??noop,
-    onAB:callbacks.onAB??(()=>({a:0,b:source.sourceFrames,enabled:false})),
+    onAB:callbacks.onAB??(()=>({a:0,b:source.sourceFrames??source?.[0]?.length,enabled:false})),
     onScrubState:callbacks.onScrubState??noop,
     onScrubMotion:callbacks.onScrubMotion??noop});
   editor.setSource(source,48000);
-  return {editor,zoomIn,zoomOut,waveSegments,previewRects,guides,guideLabels,wrap,
+  return {editor,zoomIn,zoomOut,waveSegments,channelSegments,previewRects,guides,guideLabels,wrap,channelToggle,
     pointer(type,id,x,y=60){
       const handler=listeners.get(type);
       assert.ok(handler,"missing pointer listener "+type);
@@ -251,6 +262,101 @@ async function waitForReadQuiet(source,reads,{quietMs=400,timeoutMs=10_000}={}){
   throw Error(`waveform reads did not settle: ${JSON.stringify({
     activeReads:source.activeReads,readCount:reads.length})}`);
 }
+
+test("stereo channel selector keeps channel identity without rereading or moving transport",async()=>{
+  const reads=[],motions=[],positions=[],views=[];let activeReads=0;
+  const source={sourceFrames:32,channelCount:2,maxReadFrames:32768,overviewPeaks:[],
+    get activeReads(){return activeReads;},
+    async read(startFrame,frameCount){
+      activeReads++;reads.push({startFrame,frameCount});
+      try{return {startFrame,channels:[new Float32Array(frameCount).fill(.25),
+        new Float32Array(frameCount).fill(-.5)]};}
+      finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,12/48000,{
+      onPosition:value=>positions.push(value),
+      onScrubMotion:(...args)=>motions.push(args),
+      onChannelViewChange:()=>views.push(rig.editor.getChannelView())
+    });
+    await waitForReadQuiet(source,reads);
+    assert.equal(rig.channelToggle.hidden,false);
+    assert.equal(rig.editor.getChannelView(),"LR");
+    assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),
+      new Set(["#75d9c5","#8fb8ff"]));
+    assert.ok(rig.channelSegments.filter(segment=>segment.color==="#75d9c5")
+      .every(segment=>Math.abs(segment.y1-48)<.01&&Math.abs(segment.y2-48)<.01),
+      "left samples retain their measured positive amplitude");
+    assert.ok(rig.channelSegments.filter(segment=>segment.color==="#8fb8ff")
+      .every(segment=>Math.abs(segment.y1-84)<.01&&Math.abs(segment.y2-84)<.01),
+      "right samples retain their measured negative amplitude");
+    const completedReads=reads.length;
+    rig.channelToggle.click();await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(rig.editor.getChannelView(),"L");
+    assert.equal(rig.channelToggle.attributes["aria-label"],"波形表示: 左");
+    assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),new Set(["#75d9c5"]));
+    rig.channelToggle.click();await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(rig.editor.getChannelView(),"R");
+    assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),new Set(["#8fb8ff"]));
+    rig.channelToggle.click();await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(rig.editor.getChannelView(),"LR");
+    assert.deepEqual(views,["L","R","LR"]);
+    assert.equal(reads.length,completedReads,"switching views reuses the existing bounded PCM cache");
+    assert.deepEqual(positions,[],"channel display does not seek");
+    assert.deepEqual(motions,[],"channel display does not alter playback or scrub state");
+  }finally{
+    rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;
+  }
+});
+
+test("mono source hides the channel selector and does not fabricate a right channel",async()=>{
+  const reads=[];let activeReads=0;
+  const source={sourceFrames:32,channelCount:1,maxReadFrames:32768,overviewPeaks:[],
+    get activeReads(){return activeReads;},
+    async read(startFrame,frameCount){
+      activeReads++;reads.push({startFrame,frameCount});
+      try{return {startFrame,channels:[new Float32Array(frameCount).fill(.25)]};}
+      finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,12/48000);
+    await waitForReadQuiet(source,reads);
+    assert.equal(rig.channelToggle.hidden,true);
+    assert.equal(rig.editor.getChannelView(),"aggregate");
+    assert.ok(rig.channelSegments.length>0);
+    assert.ok(rig.channelSegments.every(segment=>segment.color==="#75d9c5"));
+  }finally{
+    rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;
+  }
+});
+
+test("decoded stereo buffers retain separate left and right waveform traces",()=>{
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    const channels=[new Float32Array(32).fill(.25),new Float32Array(32).fill(-.5)];
+    rig=makeEditor(channels,12/48000);
+    assert.equal(rig.channelToggle.hidden,false);
+    assert.equal(rig.editor.getChannelView(),"LR");
+    assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),
+      new Set(["#75d9c5","#8fb8ff"]));
+  }finally{
+    rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;
+  }
+});
 
 test("short-source detail waveform reads fixed-size PCM chunks and sharpens on zoom",async()=>{
   const sourceFrames=100_000,reads=[];let activeReads=0;
@@ -823,7 +929,7 @@ test("sample zoom clears failed preview and restores only pending measured envel
   const second=new Promise(resolve=>{release=resolve;});
   let activeReads=0,recover=false;const reads=[];
   const source={sourceFrames:64,channelCount:2,maxReadFrames:32768,
-    overviewPeaks:Array.from({length:4},()=>[-.6,.6]),
+    overviewPeaks:Array.from({length:4},()=>[[-.6,.6],[-.6,.6]]),
     get activeReads(){return activeReads;},
     async read(startFrame,count){
       activeReads++;reads.push({startFrame,count});
