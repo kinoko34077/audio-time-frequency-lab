@@ -76,8 +76,16 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
     const colorCounts=()=>page.$eval("#wave-detail",canvas=>{
       if(!canvas.width||!canvas.height)return {left:0,right:0};
       const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+      const bounds=canvas.getBoundingClientRect(),marker=document.querySelector("#wave-a-marker"),
+        markerBounds=marker&&!marker.hidden?marker.getBoundingClientRect():null,
+        markerX=markerBounds&&bounds.width?
+          (markerBounds.left+markerBounds.width/2-bounds.left)*canvas.width/bounds.width:null,
+        markerRadius=4*canvas.width/Math.max(1,bounds.width);
       let left=0,right=0;
       for(let i=0;i<data.length;i+=4){
+        const x=(i/4)%canvas.width;
+        // The A marker is drawn on the same canvas in a similar green.
+        if(markerX!==null&&Math.abs(x-markerX)<=markerRadius)continue;
         const r=data[i],g=data[i+1],b=data[i+2];
         if(r<155&&g>180&&b>160&&g>b)left++;
         if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
@@ -90,8 +98,16 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
           const canvas=document.querySelector("#wave-detail");
           if(!canvas?.width||!canvas.height)return false;
           const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+          const bounds=canvas.getBoundingClientRect(),marker=document.querySelector("#wave-a-marker"),
+            markerBounds=marker&&!marker.hidden?marker.getBoundingClientRect():null,
+            markerX=markerBounds&&bounds.width?
+              (markerBounds.left+markerBounds.width/2-bounds.left)*canvas.width/bounds.width:null,
+            markerRadius=4*canvas.width/Math.max(1,bounds.width);
           let left=0,right=0;
           for(let i=0;i<data.length;i+=4){
+            const x=(i/4)%canvas.width;
+            // Keep source channel checks independent from the A-marker guide.
+            if(markerX!==null&&Math.abs(x-markerX)<=markerRadius)continue;
             const r=data[i],g=data[i+1],b=data[i+2];
             if(r<155&&g>180&&b>160&&g>b)left++;
             if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
@@ -102,8 +118,15 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
       }catch(error){
         const diagnostic=await page.$eval("#wave-detail",canvas=>{
           const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+          const bounds=canvas.getBoundingClientRect(),marker=document.querySelector("#wave-a-marker"),
+            markerBounds=marker&&!marker.hidden?marker.getBoundingClientRect():null,
+            markerX=markerBounds&&bounds.width?
+              (markerBounds.left+markerBounds.width/2-bounds.left)*canvas.width/bounds.width:null,
+            markerRadius=4*canvas.width/Math.max(1,bounds.width);
           let left=0,right=0,greenDominant=0,blueDominant=0,nonBackground=0;
           for(let i=0;i<data.length;i+=4){
+            const x=(i/4)%canvas.width;
+            if(markerX!==null&&Math.abs(x-markerX)<=markerRadius)continue;
             const r=data[i],g=data[i+1],b=data[i+2];
             if(r<155&&g>180&&b>160&&g>b)left++;
             if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
@@ -117,6 +140,7 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
             hidden:button?.hidden,availability:wrap?.dataset.waveformAvailability,
             mode:wrap?.dataset.waveformMode,canvas:{width:canvas.width,height:canvas.height,
               busy:canvas.getAttribute("aria-busy"),frame:canvas.getAttribute("aria-valuenow")},
+            excludedMarkerX:markerX,markerRadius,
             pixels:{left,right,greenDominant,blueDominant,nonBackground}};
         });
         console.error("CHANNEL_VIEW_FAILURE "+JSON.stringify(diagnostic));
