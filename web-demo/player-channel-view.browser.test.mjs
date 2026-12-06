@@ -117,7 +117,9 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
         },{timeout:15_000},view);
       }catch(error){
         const diagnostic=await page.$eval("#wave-detail",canvas=>{
-          const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+          const context=canvas.width&&canvas.height?canvas.getContext("2d"):null;
+          const data=context?.getImageData(0,0,canvas.width,canvas.height).data??
+            new Uint8ClampedArray(0);
           const bounds=canvas.getBoundingClientRect(),marker=document.querySelector("#wave-a-marker"),
             markerBounds=marker&&!marker.hidden?marker.getBoundingClientRect():null,
             markerX=markerBounds&&bounds.width?
@@ -178,7 +180,8 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
     await page.evaluate(()=>document.activeElement?.blur());
     await page.mouse.move(2,2);
     await new Promise(resolve=>setTimeout(resolve,3200));
-    assert.ok(Math.abs(Number(await button.evaluate(el=>getComputedStyle(el).opacity))-.2)<.02,
+    assert.ok(Math.abs(Number(await page.$eval("#wave-channel-toggle",
+      el=>getComputedStyle(el).opacity))-.2)<.02,
       "the inactive selector fades after three seconds");
     await page.focus("#wave-channel-toggle");
     await page.keyboard.press("Space");
