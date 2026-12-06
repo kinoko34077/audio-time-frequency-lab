@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createPlayerWaveEditor,sourceRulerTicks} from "./player-wave-editor.mjs";
 
 function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],guideLabels=[]){
-  let lastPoint=null,fullClears=0;
+  let lastPoint=null,fullClears=0,dash=[];
   return new Proxy({}, {get:(target,key)=>{
     if(key==="clearRect")return (x,_y,width)=>{
       if(x<=0&&width>=getWidth()){segments.length=0;guides.length=0;guideLabels.length=0;fullClears++;}
@@ -16,8 +16,10 @@ function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],
     if(key==="fillRect")return (x,y,width,height)=>{
       if(target.fillStyle==="#75d9c5")previewRects.push({x,y,width,height});
     };
+    if(key==="setLineDash")return value=>{dash=value.slice();};
+    if(key==="strokeText")return (label,x,y)=>guideLabels.push({label,x,y,outlined:true});
     if(key==="fillText")return (label,x,y)=>{
-      if(target.fillStyle==="#a1b9bf")guideLabels.push({label,x,y});
+      guideLabels.push({label,x,y,color:target.fillStyle});
     };
     if(key==="fullClears")return fullClears;
     if(key==="beginPath")return ()=>{lastPoint=null;};
@@ -25,8 +27,8 @@ function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],
     if(key==="lineTo")return (x,y)=>{
       if(target.strokeStyle==="#75d9c5"&&lastPoint)
         segments.push({x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
-      if((target.strokeStyle==="#33595f99"||target.strokeStyle==="#33595f66")&&lastPoint)
-        guides.push({x1:lastPoint.x,y1:lastPoint.y,x2:x,y2:y});
+      if(["#33595f99","#33595f66","#33595f40"].includes(target.strokeStyle)&&lastPoint)
+        guides.push({x1:lastPoint.x,y1:lastPoint.y,x2:x,y2:y,minor:target.strokeStyle==="#33595f40",dash:dash.slice()});
       lastPoint={x,y};
     };
     return target[key]??(()=>{});
@@ -1032,14 +1034,33 @@ test("time guides share source ticks and dBFS guides share the linear signal axi
     rig=makeEditor(source,1);await waitForReadQuiet(source,reads);
     assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
     const checkTime=(center,span)=>{
-      const vertical=rig.guides.filter(g=>g.x1===g.x2&&g.y1!==g.y2);
+      const vertical=rig.guides.filter(g=>!g.minor&&g.x1===g.x2&&g.y1!==g.y2);
       const expected=sourceRulerTicks(center,span,sourceFrames,rate,5);
       assert.equal(vertical.length,expected.length);
-      vertical.forEach((g,i)=>{near(g.x1,expected[i].fraction*320);assert.equal(g.y2,120);});
+      vertical.forEach((g,i)=>{near(g.x1,expected[i].fraction*320);assert.equal(g.y2,120);assert.deepEqual(g.dash,[]);});
+      const minor=rig.guides.filter(g=>g.minor&&g.x1===g.x2&&g.y1!==g.y2);
+      assert.ok(minor.length>0);
+      const all=[...vertical,...minor].map(g=>g.x1).sort((a,b)=>a-b);
+      for(let i=1;i<all.length;i++)assert.ok(all[i]-all[i-1]>=18-.0001);
+      for(const g of minor){
+        assert.deepEqual(g.dash,[1,3]);
+        const frame=center-span/2+g.x1*span/320;
+        assert.ok(frame>=-.0001&&frame<=sourceFrames+.0001);
+        near(frame,Math.round(frame));
+      }
     };
     checkTime(rate,sourceFrames);
     const lower=60+amplitude*48,upper=60-amplitude*48;
-    const horizontal=rig.guides.filter(g=>g.y1===g.y2);
+    const horizontal=rig.guides.filter(g=>g.y1===g.y2&&!g.minor);
+    const minorHorizontal=rig.guides.filter(g=>g.y1===g.y2&&g.minor);
+    assert.ok(minorHorizontal.length>0);
+    for(const g of minorHorizontal){
+      assert.deepEqual(g.dash,[1,3]);
+      assert.ok(horizontal.every(main=>Math.abs(main.y1-g.y1)>=9));
+      assert.ok(Math.abs(g.y1-60)>=9);
+      assert.ok(minorHorizontal.some(other=>Math.abs(other.y1+g.y1-120)<.0001));
+    }
+    assert.ok(rig.guideLabels.length>0&&rig.guideLabels.every(g=>g.color==="#ffffff"&&!g.outlined));
     assert.ok(horizontal.some(g=>Math.abs(g.y1-lower)<.0001));
     assert.ok(horizontal.some(g=>Math.abs(g.y1-upper)<.0001));
     near(rig.guideLabels.find(g=>g.label==="−6").y,lower);

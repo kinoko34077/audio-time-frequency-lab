@@ -1488,8 +1488,8 @@ body.model-lab[data-main-tab="player"] #player-loop-controls{
 /* The ruler shares the waveform's top edge; text remains readable without a
    tall opaque strip over the signal. */
 .wave-detail-ruler{
-  height:14px;border:0;background:transparent;color:#c5dcda;
-  font-size:10px;line-height:14px;text-shadow:0 1px 3px #07151a
+  height:14px;border:0;background:transparent;color:#fff;
+  font-size:10px;line-height:14px;text-shadow:none
 }
 .wave-detail-ruler>[data-ruler-tick]{top:0;line-height:14px}
 .wave-center-head{top:0}
