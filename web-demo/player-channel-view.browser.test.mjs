@@ -85,19 +85,43 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
       return {left,right};
     });
     const waitForColors=async view=>{
-      await page.waitForFunction(view=>{
-        const canvas=document.querySelector("#wave-detail");
-        if(!canvas?.width||!canvas.height)return false;
-        const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
-        let left=0,right=0;
-        for(let i=0;i<data.length;i+=4){
-          const r=data[i],g=data[i+1],b=data[i+2];
-          if(r<155&&g>180&&b>160&&g>b)left++;
-          if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
-        }
-        return view==="LR"?left>0&&right>0:
-          view==="L"?left>0&&right===0:left===0&&right>0;
-      },{timeout:15_000},view);
+      try{
+        await page.waitForFunction(view=>{
+          const canvas=document.querySelector("#wave-detail");
+          if(!canvas?.width||!canvas.height)return false;
+          const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+          let left=0,right=0;
+          for(let i=0;i<data.length;i+=4){
+            const r=data[i],g=data[i+1],b=data[i+2];
+            if(r<155&&g>180&&b>160&&g>b)left++;
+            if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
+          }
+          return view==="LR"?left>0&&right>0:
+            view==="L"?left>0&&right===0:left===0&&right>0;
+        },{timeout:15_000},view);
+      }catch(error){
+        const diagnostic=await page.$eval("#wave-detail",canvas=>{
+          const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+          let left=0,right=0,greenDominant=0,blueDominant=0,nonBackground=0;
+          for(let i=0;i<data.length;i+=4){
+            const r=data[i],g=data[i+1],b=data[i+2];
+            if(r<155&&g>180&&b>160&&g>b)left++;
+            if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
+            if(g>b+20&&g>r+25)greenDominant++;
+            if(b>g+20&&b>r+25)blueDominant++;
+            if(r>20||g>35||b>40)nonBackground++;
+          }
+          const button=document.querySelector("#wave-channel-toggle");
+          const wrap=canvas.closest(".wave-detail-wrap");
+          return {view:button?.textContent,selected:button?.dataset.channelView,
+            hidden:button?.hidden,availability:wrap?.dataset.waveformAvailability,
+            mode:wrap?.dataset.waveformMode,canvas:{width:canvas.width,height:canvas.height,
+              busy:canvas.getAttribute("aria-busy"),frame:canvas.getAttribute("aria-valuenow")},
+            pixels:{left,right,greenDominant,blueDominant,nonBackground}};
+        });
+        console.error("CHANNEL_VIEW_FAILURE "+JSON.stringify(diagnostic));
+        throw error;
+      }
     };
     await waitForColors("LR");
     const geometry=await page.evaluate(()=>{
