@@ -30,8 +30,7 @@ function interpolatePreviewPeak(at,coordinate,fallback){
 // Source-anchored time grid: choose a stable interval for the current zoom,
 // then move the actual frame positions through the viewport. Never rewrite
 // floating labels at fixed quarter-screen coordinates.
-export function sourceRulerTicks(centerFrame,spanFrames,sourceFrames,rate,capacity=5){
-  if(!(spanFrames>0&&sourceFrames>0&&rate>0&&capacity>=2))return [];
+function sourceRulerStep(spanFrames,rate,capacity){
   const desired=spanFrames/(capacity-1);
   let step=1;
   if(desired>1){
@@ -40,6 +39,11 @@ export function sourceRulerTicks(centerFrame,spanFrames,sourceFrames,rate,capaci
     const nice=[1,2,5,10].find(n=>n*decade>=seconds)||10;
     step=Math.max(1,Math.ceil(nice*decade*rate));
   }
+  return step;
+}
+export function sourceRulerTicks(centerFrame,spanFrames,sourceFrames,rate,capacity=5){
+  if(!(spanFrames>0&&sourceFrames>0&&rate>0&&capacity>=2))return [];
+  const step=sourceRulerStep(spanFrames,rate,capacity);
   const start=centerFrame-spanFrames/2,end=start+spanFrames;
   const first=Math.ceil(Math.max(0,start)/step)*step;
   const last=Math.min(sourceFrames,end);
@@ -791,6 +795,21 @@ export function createPlayerWaveEditor({
       // Use the same source-anchored time ticks as the DOM ruler, not a second grid.
       const capacity=Math.max(2,Math.min(rulerTicks.length||5,Math.floor(w/76)+1));
       const ticks=sourceRulerTicks(c,spanFrames,frames,rate,capacity);
+      const majorStep=sourceRulerStep(spanFrames,rate,capacity);
+      // Subdivide the same source grid only when the screen has room.
+      const divisions=[5,2].find(n=>majorStep%n===0&&majorStep/n*w/spanFrames>=18)??1;
+      const minorStep=majorStep/divisions;
+      context.strokeStyle="#33595f40";context.lineWidth=ratio;
+      context.setLineDash([ratio,3*ratio]);context.beginPath();
+      if(divisions>1){
+        const first=Math.ceil(visibleStart/minorStep)*minorStep;
+        for(let frame=first;frame<=visibleEnd;frame+=minorStep){
+          if(frame%majorStep===0)continue;
+          const x=boundsToX(frame,c,width);
+          context.moveTo(x,14*scale);context.lineTo(x,height);
+        }
+      }
+      context.stroke();context.setLineDash([]);
       context.strokeStyle="#33595f99";context.lineWidth=ratio;
       context.beginPath();
       for(const tick of ticks){
@@ -813,6 +832,21 @@ export function createPlayerWaveEditor({
         }
       }
       context.stroke();
+      // Between labeled levels, show only well-separated 3 dB references.
+      // Skip candidates near any main line, the zero axis, or another minor line.
+      const minorYs=[];
+      context.strokeStyle="#33595f40";context.setLineDash([ratio,3*ratio]);context.beginPath();
+      for(let db=-3;db>=-27;db-=3){
+        const magnitude=10**(db/20),y=amplitudeY(-magnitude,height);
+        if(y-height/2<9*ratio||dbGuides.some(g=>Math.abs(g.y-y)<9*ratio)||
+           minorYs.some(other=>Math.abs(other-y)<9*ratio))continue;
+        minorYs.push(y);
+        for(const level of [magnitude,-magnitude]){
+          const lineY=amplitudeY(level,height);
+          context.moveTo(sourceLeft,lineY);context.lineTo(sourceRight,lineY);
+        }
+      }
+      context.stroke();context.setLineDash([]);
       context.strokeStyle="#33595f";
       context.beginPath();context.moveTo(sourceLeft,height/2);context.lineTo(sourceRight,height/2);context.stroke();
       if(signalUpdated)context.drawImage(signalCanvas,0,0);
@@ -821,14 +855,13 @@ export function createPlayerWaveEditor({
       // to avoid the time ruler, stereo legend, zoom buttons and A/B badges.
       context.save();context.font=`${10*ratio}px ui-monospace, monospace`;
       context.textBaseline="middle";context.textAlign="left";
-      context.strokeStyle="#0a1e27";context.lineWidth=3*ratio;
-      context.fillStyle="#a1b9bf";
+      context.fillStyle="#ffffff";
       let unitShown=false;
       for(const {db,y} of dbGuides){
         // Preserve the existing bottom-left unavailable notice.
         if(availability==="unavailable"&&y>height-26*scale)continue;
         const label=(db===0?"0":"−"+(-db))+(unitShown?"":" dBFS");
-        context.strokeText(label,5*ratio,y);context.fillText(label,5*ratio,y);
+        context.fillText(label,5*ratio,y);
         unitShown=true;
       }
       context.restore();
