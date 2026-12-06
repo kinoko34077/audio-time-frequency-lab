@@ -734,7 +734,7 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
     const report=await page.evaluate(()=>{
       const a=window.__useAudit;clearInterval(a.timer);
       const byPhase={};
-      const phaseFor=p=>byPhase[p]??={tx:0,rx:0,refills:0,discardedRefillResponses:0,
+      const phaseFor=p=>byPhase[p]??={tx:0,rx:0,refills:0,unacknowledgedRefillWindowsAtSnapshot:0,
         missingDelta:0,errors:[],renderLatencies:[],maxProgressIntervalMs:0,
         observedPitches:[],observedSpeeds:[],audioSamples:0,nonzeroAudioSamples:0,nonfiniteAudioSamples:0};
       const tx=new Map(),accepted=new Set(),last=new Map();
@@ -767,11 +767,11 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
           }
         }
       }
-      // A sent but unacknowledged refill may be stale OR still in flight at
-      // the observation end. Do not claim this count proves decode waste.
+      // A sent but unacknowledged refill window may be stale OR still in flight
+      // at the observation end. This count does not prove the Worklet discarded it.
       for(const [key,e] of tx)
         if(e.type==="window"&&e.refillId!=null&&!accepted.has(key))
-          phaseFor(e.phase).discardedRefillResponses++;
+          phaseFor(e.phase).unacknowledgedRefillWindowsAtSnapshot++;
       for(const sample of a.audio){
         const p=phaseFor(sample.phase);p.audioSamples++;
         if(sample.values.some(v=>v.rms>1e-4))p.nonzeroAudioSamples++;
@@ -797,7 +797,7 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
       const phaseSummary=Object.fromEntries(Object.entries(byPhase).map(([name,p])=>[
         name,{
           tx:p.tx,rx:p.rx,refills:p.refills,
-          discardedRefillResponses:p.discardedRefillResponses,
+          unacknowledgedRefillWindowsAtSnapshot:p.unacknowledgedRefillWindowsAtSnapshot,
           missingDelta:p.missingDelta,errorCount:p.errors.length,
           errors:p.errors.slice(0,10),renderLatencySummary:summarizeLatencies(p.renderLatencies),
           maxProgressIntervalMs:p.maxProgressIntervalMs,
