@@ -734,7 +734,7 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
     const report=await page.evaluate(()=>{
       const a=window.__useAudit;clearInterval(a.timer);
       const byPhase={};
-      const phaseFor=p=>byPhase[p]??={tx:0,rx:0,refills:0,discardedRefillResponses:0,
+      const phaseFor=p=>byPhase[p]??={tx:0,rx:0,refills:0,unacknowledgedRefillWindowsAtSnapshot:0,
         missingDelta:0,errors:[],renderLatencies:[],maxProgressIntervalMs:0,
         observedPitches:[],observedSpeeds:[],audioSamples:0,nonzeroAudioSamples:0,nonfiniteAudioSamples:0};
       const tx=new Map(),accepted=new Set(),last=new Map();
@@ -753,7 +753,8 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
               pitch:e.pitchSemitones,speed:e.speed});
           }
           if(["error","fatal-error","processorerror","underrun"].includes(e.type))
-            p.errors.push({type:e.type,message:e.message,requestId:e.requestId});
+            p.errors.push({type:e.type,message:String(e.message??"").slice(0,500),
+              requestId:e.requestId});
           if(e.type==="progress"){
             const prev=last.get(e.node);
             if(prev){
@@ -766,33 +767,83 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
           }
         }
       }
-      // A sent but unacknowledged refill may be stale OR still in flight at
-      // the observation end. Do not claim this count proves decode waste.
+      // A sent but unacknowledged refill window may be stale OR still in flight
+      // at the observation end. This count does not prove the Worklet discarded it.
       for(const [key,e] of tx)
         if(e.type==="window"&&e.refillId!=null&&!accepted.has(key))
-          phaseFor(e.phase).discardedRefillResponses++;
+          phaseFor(e.phase).unacknowledgedRefillWindowsAtSnapshot++;
       for(const sample of a.audio){
         const p=phaseFor(sample.phase);p.audioSamples++;
         if(sample.values.some(v=>v.rms>1e-4))p.nonzeroAudioSamples++;
         if(sample.values.some(v=>!v.finite))p.nonfiniteAudioSamples++;
       }
-      return {byPhase,nodeCount:a.nodeCount,ui:a.ui,
+      const summarizeValues=values=>values.length?{
+        count:values.length,first:values[0],last:values.at(-1),
+        min:values.reduce((a,b)=>Math.min(a,b),Infinity),
+        max:values.reduce((a,b)=>Math.max(a,b),-Infinity)
+      }:{count:0};
+      const summarizeLatencies=rows=>{
+        const summary={};
+        for(const row of rows){
+          const key=String(row.op??"unknown");
+          const item=summary[key]??={count:0,maxMs:0,maxMissingFrames:0,lastSpeed:null};
+          item.count++;
+          item.maxMs=Math.max(item.maxMs,row.ms);
+          item.maxMissingFrames=Math.max(item.maxMissingFrames,row.missing??0);
+          item.lastSpeed=row.speed??item.lastSpeed;
+        }
+        return summary;
+      };
+      const phaseSummary=Object.fromEntries(Object.entries(byPhase).map(([name,p])=>[
+        name,{
+          tx:p.tx,rx:p.rx,refills:p.refills,
+          unacknowledgedRefillWindowsAtSnapshot:p.unacknowledgedRefillWindowsAtSnapshot,
+          missingDelta:p.missingDelta,errorCount:p.errors.length,
+          errors:p.errors.slice(0,10),renderLatencySummary:summarizeLatencies(p.renderLatencies),
+          maxProgressIntervalMs:p.maxProgressIntervalMs,
+          observedPitches:summarizeValues(p.observedPitches),
+          observedSpeeds:summarizeValues(p.observedSpeeds),
+          audioSamples:p.audioSamples,nonzeroAudioSamples:p.nonzeroAudioSamples,
+          nonfiniteAudioSamples:p.nonfiniteAudioSamples
+        }
+      ]));
+      const protocolCandidates=a.events.filter(e=>{
+        const sent=tx.get(e.node+":"+e.requestId);
+        const op=e.op??sent?.op;
+        return ["need-window","window","window-accepted","refill-cancelled",
+          "error","fatal-error","processorerror","underrun"].includes(e.type)||
+          op==="scrub"&&["scrub","command","command-accepted","render-applied"].includes(e.type);
+      });
+      const protocolLimit=100;
+      const protocolOmitted=Math.max(0,protocolCandidates.length-protocolLimit);
+      const protocolEvents=protocolOmitted?
+        [...protocolCandidates.slice(0,40),...protocolCandidates.slice(-60)]:protocolCandidates;
+      const protocol=protocolEvents.map(e=>({
+        at:Math.round(e.at*10)/10,phase:e.phase,dir:e.dir,type:e.type,
+        op:e.op??tx.get(e.node+":"+e.requestId)?.op??null,
+        id:e.requestId??null,refillId:e.refillId??null,
+        frame:e.frame??e.sourceFrame??null,start:e.start??null,end:e.end??null,
+        speed:e.speed??null,generation:e.generation??null,
+        stale:e.stale??null,missingFramesInBlock:e.missingFramesInBlock??null,
+        message:typeof e.message==="string"?e.message.slice(0,500):null
+      }));
+      return {byPhase:phaseSummary,nodeCount:a.nodeCount,
+        uiEvents:a.ui.slice(0,80),uiEventCount:a.ui.length,
+        uiEventsOmitted:Math.max(0,a.ui.length-80),
+        uiInputIds:[...new Set(a.ui.map(e=>e.id))],
         audioRoutes:a.paths.map(p=>p.kind),mute:a.audit,
-        // Bounded detailed command/ACK and refill sequence, not audio data.
-        protocol:a.events.filter(e=>e.type!=="progress").map(e=>({
-          at:e.at,phase:e.phase,dir:e.dir,node:e.node,type:e.type,op:e.op,
-          id:e.requestId,refillId:e.refillId,frame:e.frame??e.sourceFrame,
-          pitch:e.semitones??e.pitchSemitones,speed:e.speed,bytes:e.bytes,
-          a:e.a??e.loopStartFrame,b:e.b??e.loopEndFrame,enabled:e.enabled??e.loopEnabled,
-          missing:e.missingFramesInBlock,message:e.message
-        })),
+        // Bounded scrub command/ACK and refill sequence; omit PCM buffers.
+        protocol,protocolEventCount:protocolCandidates.length,protocolOmitted,
         lastProgress:[...last.values()]};
     });
-    console.log("NORMAL_USE_AUDIO_AUDIT "+JSON.stringify({meta,
+    const auditLine=JSON.stringify({meta,
       fixture:{sourceSHA:PINNED_SHA,encodedSHA:createHash("sha256").update(encoded).digest("hex"),
         bytes:encoded.length,codec:"MP3 192kbps"},
       phases,...report,pageErrors:errors,
-      limits:"Host receipt time and sampled graph capacity are not DAC time; sparse analyser does not prove all PCM continuity."}));
+      limits:"Host receipt time and sampled graph capacity are not DAC time; sparse analyser does not prove all PCM continuity."});
+    assert.ok(Buffer.byteLength(auditLine,"utf8")<60000,
+      "normal-use diagnostic line must stay below the 60 KB diagnostic budget");
+    console.log("NORMAL_USE_AUDIO_AUDIT "+auditLine);
     assert.ok(report.mute.mutedOutputRoutes>0&&
       report.mute.audioOutputMuteGains.every(v=>v===0),"audio must stay muted");
     // Actual expected outcomes, not just successful telemetry collection.
@@ -816,8 +867,8 @@ for(const desktop of [true,false])test(`normal player PV ${desktop?"desktop mous
     assert.deepEqual(findings,[],"ordinary playback outcomes must succeed");
     assert.ok(report.byPhase.start?.rx>0&&report.lastProgress.length>0,
       "real normal-player PV progress must be observed");
-    assert.ok(report.ui.some(e=>e.id==="granular-pitch")&&
-      report.ui.some(e=>e.id==="granular-speed"),"actual controls must receive events");
+    assert.ok(report.uiInputIds.includes("granular-pitch")&&
+      report.uiInputIds.includes("granular-speed"),"actual controls must receive events");
   }finally{
     try{await cleanupTestProcesses(browser,server?[server]:[],"normal-use audio audit server");}
     finally{await rm(dir,{recursive:true,force:true});}
