@@ -138,11 +138,15 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
     channelView==="R"?(channelCount>1?[1]:[]):
     channelView==="LR"?(channelCount>1?[0,1]:[]):
     Array.from({length:channelCount},(_,index)=>index);
-  const columns=[];
+  // One contiguous numeric workspace replaces per-column peak arrays.
+  // Float64 preserves the previous Number precision and drawing coordinates.
+  const stride=selected.length;
+  const lows=new Float64Array(canvas.width*stride).fill(1);
+  const highs=new Float64Array(canvas.width*stride).fill(-1);
   for(let x=0;x<canvas.width;x++){
     const from=Math.floor(x*summary.length/canvas.width);
     const to=Math.max(from+1,Math.floor((x+1)*summary.length/canvas.width));
-    const peaks=selected.map(()=>[1,-1]);
+    const offset=x*stride;
     let missing=false;
     for(let i=from;i<to;i++)if(summary[i]){
       const item=summary[i];
@@ -150,28 +154,37 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
         channelView==="aggregate"&&typeof item[0]==="number"?[item]:null;
       if(!pairs){missing=true;continue;}
       for(let channel=0;channel<selected.length;channel++){
-        const pair=selected[channel]===-1?
-          pairs.reduce((combined,current)=>current?[
-            Math.min(combined?.[0]??1,current[0]),
-            Math.max(combined?.[1]??-1,current[1])]:combined,null):
-          pairs[selected[channel]];
-        if(!pair){missing=true;continue;}
-        peaks[channel][0]=Math.min(peaks[channel][0],pair[0]);
-        peaks[channel][1]=Math.max(peaks[channel][1],pair[1]);
+        let low,high;
+        if(selected[channel]===-1){
+          let present=false;
+          low=1;high=-1;
+          for(const pair of pairs){
+            if(!pair)continue;
+            present=true;
+            low=Math.min(low,pair[0]);high=Math.max(high,pair[1]);
+          }
+          if(!present){missing=true;continue;}
+        }else{
+          const pair=pairs[selected[channel]];
+          if(!pair){missing=true;continue;}
+          low=pair[0];high=pair[1];
+        }
+        const index=offset+channel;
+        lows[index]=Math.min(lows[index],low);
+        highs[index]=Math.max(highs[index],high);
       }
     }else missing=true;
     if(distinguishUnavailable&&missing)
       drawWaveformUnavailableBand(ctx,x,x+1,height,ratio);
-    columns.push(peaks.map(([low,high])=>
-      low===1&&high===-1?null:[low,high]));
   }
   for(let channel=0;channel<selected.length;channel++){
     ctx.strokeStyle=channelView==="aggregate"?signalColor:
       WAVEFORM_CHANNEL_COLORS[selected[channel]];
     ctx.lineWidth=ratio;ctx.beginPath();
-    for(let x=0;x<columns.length;x++){
-      const peak=columns[x][channel];if(!peak)continue;
-      const top=(1-peak[1])*canvas.height/2,bottom=(1-peak[0])*canvas.height/2;
+    for(let x=0;x<canvas.width;x++){
+      const index=x*stride+channel,low=lows[index],high=highs[index];
+      if(low===1&&high===-1)continue;
+      const top=(1-high)*canvas.height/2,bottom=(1-low)*canvas.height/2;
       ctx.moveTo(x,top);
       ctx.lineTo(x,distinguishUnavailable?Math.max(top+ratio,bottom):bottom);
     }

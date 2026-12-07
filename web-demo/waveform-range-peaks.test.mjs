@@ -203,3 +203,35 @@ test("opt-in shared availability drawing marks absent bins without fabricating z
   assert.deepEqual(bands,[[0,5,4,3]]);
   assert.deepEqual(moves,[]);assert.deepEqual(segments,[]);
 });
+
+
+test("overview multi-bin columns preserve partial stereo peaks, gaps and zero across resize",()=>{
+  const peaks=[[[-.25,.5],[-.75,.25]],null,[[0,0],null],[[.25,.75],[-1,.5]]];
+  const bands=[],strokes=[];
+  const ctx={clearRect(){},beginPath(){},stroke(){},
+    fillRect(...args){bands.push(args);},moveTo(x,y){this.point=[x,y];},
+    lineTo(x,y){strokes.push([this.strokeStyle,...this.point,x,y]);}};
+  let cssWidth=2;
+  const source={channelCount:2,overviewPeaks:peaks,overviewBinCount:4};
+  const canvas={width:0,height:0,dataset:{},getBoundingClientRect:()=>({width:cssWidth}),getContext:()=>ctx};
+  const paint=channelView=>drawOverviewPeaks(canvas,peaks,{source,ratio:1,cssHeight:8,minWidth:1,
+    distinguishUnavailable:true,channelView});
+  paint("LR");
+  assert.deepEqual(bands,[[0,5,1,3],[1,5,1,3]]);
+  assert.deepEqual(strokes,[
+    ["#75d9c5",0,2,0,5],["#75d9c5",1,1,1,4],
+    ["#8fb8ff",0,3,0,7],["#8fb8ff",1,2,1,8]
+  ]);
+  bands.length=0;strokes.length=0;
+  paint("aggregate");
+  assert.deepEqual(bands,[[0,5,1,3]]);
+  assert.deepEqual(strokes,[["#4ed2b2",0,2,0,7],["#4ed2b2",1,1,1,8]]);
+  bands.length=0;strokes.length=0;cssWidth=4;
+  paint("LR");
+  assert.deepEqual(bands,[[1,5,1,3],[2,5,1,3]]);
+  assert.deepEqual(strokes,[
+    ["#75d9c5",0,2,0,5],["#75d9c5",2,4,2,5],["#75d9c5",3,1,3,3],
+    ["#8fb8ff",0,3,0,7],["#8fb8ff",3,2,3,8]
+  ]);
+  assert.equal(canvas.dataset.overviewReadyBins,"3");
+});
