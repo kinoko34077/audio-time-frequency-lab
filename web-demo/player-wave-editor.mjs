@@ -60,13 +60,54 @@ function combineChannelPeaks(entries,expectedCount){
 }
 // Interpolate measured neighboring bin centers, never bridge an unread bin.
 // The interpolated envelope is not inserted into either peak cache.
-function interpolatePreviewPeak(at,coordinate,fallback){
-  const current=channelizePeak(at(Math.floor(coordinate)));
+function interpolatePreviewPeak(at,coordinate,fallback,coarseBlock=0,fineBlock=0,fineBuckets=null){
+  const bin=Math.floor(coordinate);
+  const current=channelizePeak(at(bin));
   if(!current)return fallback;
   const left=Math.floor(coordinate-.5),fraction=coordinate-.5-left;
   const a=channelizePeak(at(left)),b=channelizePeak(at(left+1));
-  return a&&b&&a.length===b.length?
+  const base=a&&b&&a.length===b.length?
     mixChannelPeaks(a,b,smoothstep(fraction)):current;
+  // At sample zoom only the existing measured-envelope preview is allowed.
+  // At other zooms, borrow a LOCAL measured fine-envelope pattern, never
+  // PCM samples or a new read. Source coordinates fix its phase on repaint.
+  if(!fineBuckets||fineBlock<=1||coarseBlock<2*fineBlock)return base;
+  const offset=coordinate-bin;
+  const weight=smoothstep(Math.min(1,offset*8,(1-offset)*8));
+  if(!(weight>0))return base;
+  for(const direction of [-1,1]){
+    const neighbor=bin+direction,reference=channelizePeak(at(neighbor));
+    if(!reference||reference.length!==current.length)continue;
+    const start=neighbor*coarseBlock,end=start+coarseBlock;
+    const index=Math.floor((neighbor+offset)*coarseBlock/fineBlock);
+    const contains=i=>i*fineBlock>=start&&(i+1)*fineBlock<=end;
+    if(!contains(index))continue;
+    const fine=channelizePeak(fineBuckets.get(index));
+    const adjacent=channelizePeak(fineBuckets.get(contains(index+1)?index+1:
+      contains(index-1)?index-1:-1));
+    if(!fine||!adjacent||fine.length!==current.length||adjacent.length!==current.length)continue;
+    let textured=false;
+    const result=base.map((peak,ch)=>{
+      const r=reference[ch],c=current[ch],f=fine[ch],g=adjacent[ch];
+      if(![r,c,f,g,peak].every(p=>Array.isArray(p)&&p.length===2&&
+        p.every(Number.isFinite)&&p[0]<=p[1]))return peak;
+      const range=r[1]-r[0],target=c[1]-c[0];
+      // Reject silence, substantially different local envelopes, and a
+      // constant or inconsistent fine observation. No invented jitter.
+      if(!(range>0&&target>=range/2&&target<=range*2)||
+         Math.abs(c[0]+c[1]-r[0]-r[1])>Math.max(range,target)||
+         f[0]<r[0]||f[1]>r[1]||g[0]<r[0]||g[1]>r[1]||
+         (f[0]===g[0]&&f[1]===g[1]))return peak;
+      const span=peak[1]-peak[0];
+      if(!(span>0))return peak;
+      const mapped=[peak[0]+span*(f[0]-r[0])/range,
+        peak[0]+span*(f[1]-r[0])/range];
+      textured=true;
+      return mixPeak(peak,mapped,weight);
+    });
+    if(textured)return result;
+  }
+  return base;
 }
 // Source-anchored time grid: choose a stable interval for the current zoom,
 // then move the actual frame positions through the viewport. Never rewrite
@@ -357,7 +398,8 @@ export function createPlayerWaveEditor({
             const peak=result.peaks;
             if(!detailUsesOverview&&blockFrames>detailBlockFrames&&to-from<=blockFrames)
               return {peaks:softenPreviewBoundary(interpolatePreviewPeak(
-                index=>buckets.get(index),position/blockFrames,peak),position,seamFrames),missing:false};
+                index=>buckets.get(index),position/blockFrames,peak,
+                blockFrames,detailBlockFrames,detailBuckets),position,seamFrames),missing:false};
             return {peaks:peak,missing:false};
           }
         }
@@ -381,7 +423,8 @@ export function createPlayerWaveEditor({
         const blockFrames=frames/peaks.length;
         if(!missing&&!detailUsesOverview&&blockFrames>detailBlockFrames&&to-from<=blockFrames)
           return {peaks:softenPreviewBoundary(interpolatePreviewPeak(
-            index=>peaks[index],position/blockFrames,result.peaks),position,seamFrames),missing:false};
+            index=>peaks[index],position/blockFrames,result.peaks,
+            blockFrames,detailBlockFrames,detailBuckets),position,seamFrames),missing:false};
         return {peaks:result.peaks,missing};
       }else return null;
     }else if(!channels)return null;
@@ -413,6 +456,37 @@ export function createPlayerWaveEditor({
     }
     /* istanbul ignore next */
     return null;
+  }
+  // A measured fine chunk may supply a temporary texture one coarse bin
+  // away. Invalidate only those translated source intervals, not the whole
+  // raster; exact bins still take priority over every preview.
+  function markPreviewTextureDirty(start,end){
+    if(detailUsesOverview||detailBlockFrames<=1||!previewAllowed())return false;
+    const coarseBlocks=[...detailLevels.keys()];
+    if(source?.overviewPeaks?.length)coarseBlocks.push(frames/source.overviewPeaks.length);
+    const viewStart=center()-spanFrames/2,viewEnd=viewStart+spanFrames;
+    const halo=2*detailBlockFrames;
+    let changed=false;
+    for(const block of coarseBlocks){
+      if(block<2*detailBlockFrames)continue;
+      for(const direction of [-1,1]){
+        const offset=block*direction;
+        const from=Math.max(0,start+offset-halo,viewStart);
+        const to=Math.min(frames,end+offset+halo,viewEnd);
+        if(to<=from)continue;
+        // No redraw obligation where the requested detail already exists.
+        let pending=false;
+        for(let i=Math.floor(from/detailBlockFrames);
+          i<Math.ceil(to/detailBlockFrames);i++){
+          if(!detailBuckets.has(i)){pending=true;break;}
+        }
+        if(pending){
+          markSignalDirty("texture:"+block+":"+direction+":"+start,from,to);
+          changed=true;
+        }
+      }
+    }
+    return changed;
   }
   function requestDetail(start,end){
     if(!source)return;
@@ -571,6 +645,7 @@ export function createPlayerWaveEditor({
             markSignalDirty("detail:"+index,bucketStart,bucketStart+length);
           }
         }
+        if(markPreviewTextureDirty(chunkStart,chunkEnd))visiblePeaksChanged=true;
         chunkIndex++;
         const maxCachedBuckets=Math.min(8192,
           Math.max(1024,target.maxSummaryBins*4));
@@ -579,9 +654,12 @@ export function createPlayerWaveEditor({
           const keep=new Set([...detailBuckets.keys()].sort((a,b)=>
             Math.abs(a-currentCenter)-Math.abs(b-currentCenter))
             .slice(0,maxCachedBuckets));
+          let evictedStart=Infinity,evictedEnd=-Infinity;
           for(const cached of detailBuckets.keys()){
             if(keep.has(cached))continue;
             detailBuckets.delete(cached);
+            evictedStart=Math.min(evictedStart,cached*blockFrames);
+            evictedEnd=Math.max(evictedEnd,(cached+1)*blockFrames);
             if(cached>=visibleFirstBucket&&cached<visibleAfterLastBucket){
               visiblePeaksChanged=true;
               const bucketStart=cached*blockFrames;
@@ -589,6 +667,8 @@ export function createPlayerWaveEditor({
                 Math.min(frames,bucketStart+blockFrames));
             }
           }
+          if(evictedEnd>evictedStart&&markPreviewTextureDirty(evictedStart,evictedEnd))
+            visiblePeaksChanged=true;
         }
         // Retain completed absolute source buckets so a moving viewport only
         // needs the newly exposed edge, not a full rescan on every pan.
@@ -1095,7 +1175,7 @@ export function createPlayerWaveEditor({
       // their affected half-bin tails too, but never redraw complete detail.
       const halo=!detailUsesOverview&&previewAllowed()&&source.overviewPeaks?.length&&
         frames/source.overviewPeaks.length>detailBlockFrames?
-        frames/source.overviewPeaks.length/2:0;
+        frames/source.overviewPeaks.length*(detailBlockFrames>1?1:.5):0;
       const visibleStart=Math.max(startFrame-halo,center()-spanFrames/2,0);
       const visibleEnd=Math.min(endFrame+halo,center()+spanFrames/2,frames);
       if(visibleEnd<=visibleStart)return;

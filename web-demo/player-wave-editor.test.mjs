@@ -1187,3 +1187,66 @@ test("time guides share source ticks and dBFS guides share the linear signal axi
     else delete globalThis.devicePixelRatio;
   }
 });
+
+
+test("pending preview borrows only measured nearby variation and exact detail replaces it",async()=>{
+  let release,firstRange,activeReads=0;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const reads=[],sourceFrames=48000*60;
+  const source={sourceFrames,channelCount:1,maxReadFrames:32768,
+    overviewPeaks:Array.from({length:96},()=>[[-.8,.8]]),
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){
+      activeReads++;reads.push({startFrame,count});
+      try{
+        if(!firstRange){
+          firstRange={startFrame,count};
+          return {startFrame,channels:[Float32Array.from({length:count},(_,i)=>{
+            const frame=startFrame+i;
+            const amplitude=[.2,.8,.4,.65][Math.floor(frame/2048)%4];
+            return frame%2?amplitude:-amplitude;
+          })]};
+        }
+        await gate;
+        return {startFrame,channels:[new Float32Array(count).fill(.1)]};
+      }finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,30);
+    const start=30*48000-rig.editor.spanFrames/2,spp=rig.editor.spanFrames/320;
+    // Before any fine data arrives the existing smooth, measured envelope
+    // is unchanged. After one measured chunk the adjacent pending bin has
+    // real variation evidence. The first exact chunk is not reinterpreted.
+    const initial=rig.waveSegments.map(s=>s.y2-s.y1);
+    assert.ok(Math.max(...initial)-Math.min(...initial)<.01);
+    for(let i=0;i<100&&reads.length<2;i++)await new Promise(r=>setTimeout(r,1));
+    assert.ok(reads.length>=2);
+    rig.editor.refresh(true);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"loading");
+    const pending=rig.waveSegments.filter(s=>{
+      const frame=start+(s.x+.5)*spp;
+      const end=firstRange.startFrame+firstRange.count;
+      return frame>end+5*spp&&frame<end+30000;
+    }).map(s=>s.y2-s.y1);
+    assert.ok(pending.length>=5);
+    assert.ok(Math.max(...pending)-Math.min(...pending)>15,
+      "pending neighbor has measured-envelope texture: "+JSON.stringify(pending));
+    const before=rig.waveSegments.map(s=>({...s}));
+    rig.editor.refresh(true);
+    assert.deepEqual(rig.waveSegments,before,"same source position is deterministic");
+    release();await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
+    const exact=rig.waveSegments.filter(s=>{
+      const frame=start+(s.x+.5)*spp;
+      return frame>firstRange.startFrame+firstRange.count+5*spp;
+    });
+    assert.ok(exact.length>20);
+    assert.ok(exact.every(s=>Math.abs(s.y2-s.y1-1)<.01),
+      "real returned detail replaces the visual texture");
+  }finally{release();rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
+});
