@@ -172,7 +172,7 @@ export function createPlayerWaveEditor({
   channelToggle=null,onChannelViewChange=()=>{},
   rulerTicks=[],getMarkers=()=>[],getPosition,onPosition,onStart,onAB,onScrubState,
   onScrubMotion=()=>{},
-  continuousRefresh=false
+  continuousRefresh=false,isDisplayActive=()=>true
 }){
   let channelView="aggregate",channelFadeTimer=null;
   let channels=null,source=null,detailBuckets=new Map(),detailLevels=new Map(),
@@ -305,7 +305,8 @@ export function createPlayerWaveEditor({
       signalDirtyRanges.set(key,[start,end]);
   }
   function scheduleRefresh(){
-    if(continuousRefresh)return;
+    if(!isDisplayActive()||
+       (typeof continuousRefresh==="function"?continuousRefresh():continuousRefresh))return;
     if(typeof requestAnimationFrame!=="function"){refresh();return;}
     if(scheduledRefresh)return;
     scheduledRefresh=requestAnimationFrame(()=>{
@@ -489,7 +490,7 @@ export function createPlayerWaveEditor({
     return changed;
   }
   function requestDetail(start,end){
-    if(!source)return;
+    if(!source||!isDisplayActive())return;
     const from=clamp(Math.floor(start),0,Math.max(0,frames-1));
     const to=clamp(Math.ceil(end),from+1,frames);
     const key=from+':'+to;
@@ -575,7 +576,7 @@ export function createPlayerWaveEditor({
     (async()=>{
       let chunkIndex=0;
       while(true){
-        if(source!==reader||revision!==detailRevision)return;
+        if(source!==reader||revision!==detailRevision||!isDisplayActive())return;
         const target=desiredDetailRange;
         if(!target||target.blockFrames!==detailBlockFrames)return;
         const firstBucket=Math.floor(target.start/blockFrames);
@@ -932,7 +933,7 @@ export function createPlayerWaveEditor({
     return true;
   }
   function refresh(force=false,displaySeconds){
-    if(!frames||!canvas.isConnected||!canvas.clientWidth)return;
+    if(!isDisplayActive()||!frames||!canvas.isConnected||!canvas.clientWidth)return;
     // An app-owned paint passes its already sampled display clock. Local
     // gesture/standalone refreshes still use the existing position getter.
     const c=center(displaySeconds),w=canvas.clientWidth,h=canvas.clientHeight;

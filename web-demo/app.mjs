@@ -389,6 +389,12 @@ document.addEventListener("visibilitychange",()=>{
   // continues. End only the temporary override, not the transport.
   if(document.hidden&&(scrubMotionFrame||temporaryScrubSpeed!==null))
     cancelTemporaryScrub();
+  if(!document.hidden){
+    // Continue the existing source grid, not a new scan of completed bins.
+    if(state.source)void sampleSourceOverview(state.source);
+    drawAudio();
+  }
+  refreshPlayhead(true);
 });
 function editGranular(kind,raw,fromModelTab=false){
   if(kind==="pitch"&&granular.linked)return;
@@ -642,7 +648,12 @@ function selectWorkspaceTab(target){
     btn.setAttribute("aria-selected",String(target===mode));
     btn.tabIndex=target===mode?0:-1;
   }
-  requestAnimationFrame(()=>{drawAudio();drawCurve();});
+  requestAnimationFrame(()=>{
+    drawAudio();drawCurve();
+    // A stopped transport has no periodic display frame to detect the new
+    // tab dimensions. The active playback loop still owns its own paint.
+    if(!state.raf)paintPlayhead(true);
+  });
 }
 for(const mode of ["player","model"]){
   $("#main-tab-"+mode).addEventListener("click",()=>selectWorkspaceTab(mode));
@@ -1405,13 +1416,14 @@ function updateEngineInfo(){
 }
 
 function drawAudio(){
+  if(document.hidden)return;
   drawOverviewPeaks($("#wave"),state.overviewPeaks,{source:state.source,
     distinguishUnavailable:true,
     channelView:detailWaveEditor?.getChannelView()??"aggregate"});
 }
 async function sampleSourceOverview(source){
   return buildWaveformOverview(source,{
-    isSourceCurrent:()=>state.source===source,
+    isSourceCurrent:()=>state.source===source&&!document.hidden,
     onStart:peaks=>{state.overviewPeaks=peaks;},
     onBins:(start,end,bin)=>{drawAudio();detailWaveEditor?.refreshOverview(start,end,bin);},
     onComplete:()=>{drawAudio();detailWaveEditor?.refreshOverview();}
@@ -1460,6 +1472,7 @@ function displayPlayPosition(){
   return Number.isFinite(sample)?sample/state.decoded.sampleRate:playPosition();
 }
 function paintPlayhead(force=false){
+  if(document.hidden)return;
   // Read the display clock once. Intent/receipt/transport remain owned by
   // playPosition, displayPlayPosition and the existing seek queues.
   const seconds=displayPlayPosition(),length=duration();
@@ -1480,14 +1493,18 @@ function paintPlayhead(force=false){
   $("#playhead").style.left=(length?clamp(seconds/length,0,1)*100:0)+"%";
   detailWaveEditor?.refresh(force,seconds);
 }
-function refreshPlayhead(){
-  // Bootstrap and legacy Worker startup may both request the same loop.
-  // Exactly one pending frame owns the next periodic display update.
-  if(state.raf)return;
-  paintPlayhead();
-  state.raf=requestAnimationFrame(()=>{
+function refreshPlayhead(force=false){
+  // Only advancing transport needs a periodic display clock. A paused or
+  // stopped source is updated by existing interaction and data-arrival paths.
+  const advancing=!document.hidden&&Boolean(state.player&&!state.player.paused);
+  if(!advancing&&state.raf){
+    cancelAnimationFrame(state.raf);state.raf=0;
+  }
+  if(document.hidden||state.raf)return;
+  if(advancing)state.raf=requestAnimationFrame(()=>{
     state.raf=0;refreshPlayhead();
   });
+  paintPlayhead(force);
 }
 function waveFrameFromPointer(e){
   if(!hasAudioSource())return 0;
@@ -1607,7 +1624,8 @@ detailWaveEditor=createPlayerWaveEditor({
   zoomIn:$("#wave-zoom-in"),zoomOut:$("#wave-zoom-out"),
   zoomLabel:$("#wave-zoom-label"),
   rulerTicks:[...document.querySelectorAll(".wave-detail-ruler [data-ruler-tick]")],
-  continuousRefresh:true,
+  continuousRefresh:()=>Boolean(state.raf),
+  isDisplayActive:()=>!document.hidden,
   getPosition:()=>displayPlayPosition(),
   getMarkers:()=>loopMarkers,
   onScrubMotion:waveformScrubMotion,
@@ -1867,6 +1885,8 @@ function toggleMainPlayer(){
   return play(mode);
 }
 function mediaStatus(playing){
+  // Display scheduling must also work without the optional Media Session API.
+  refreshPlayhead();
   const session=navigator.mediaSession;
   if(!session)return;
   try{

@@ -80,6 +80,8 @@ function makeEditor(source,position=.5,callbacks={}){
   const editor=createPlayerWaveEditor({canvas,wrap,overviewSelection,
     markerA:markerNode("a"),markerB:markerNode("b"),zoomIn,zoomOut,zoomLabel:node(),
     channelToggle,onChannelViewChange:callbacks.onChannelViewChange,
+    isDisplayActive:callbacks.isDisplayActive,
+    continuousRefresh:callbacks.continuousRefresh,
     visibleStart:node(),visibleEnd:node(),getPosition:()=>currentPosition,
     onPosition:(value,options)=>{
       currentPosition=value;callbacks.onPosition?.(value,options);
@@ -1246,6 +1248,42 @@ test("pending preview borrows only measured nearby variation and exact detail re
     assert.ok(exact.length>20);
     assert.ok(exact.every(s=>Math.abs(s.y2-s.y1-1)<.01),
       "real returned detail replaces the visual texture");
+  }finally{release();rig?.editor.setSource(null,48000);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;}
+});
+
+
+test("hidden detail stops after the current bounded read and resumes the same cache",async()=>{
+  let visible=true,release,activeReads=0;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const reads=[];
+  const source={sourceFrames:48000*60,channelCount:1,maxReadFrames:32768,
+    overviewPeaks:Array.from({length:96},()=>[[-.6,.6]]),
+    get activeReads(){return activeReads;},
+    async read(startFrame,count){
+      activeReads++;reads.push([startFrame,count]);
+      try{await gate;return {startFrame,channels:[new Float32Array(count).fill(.2)]};}
+      finally{activeReads--;}
+    }};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let rig;
+  try{
+    rig=makeEditor(source,30,{isDisplayActive:()=>visible});
+    assert.equal(reads.length,1);
+    const paints=rig.fullClears,first=reads[0].slice();
+    visible=false;release();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    rig.editor.refresh(true);
+    assert.equal(reads.length,1,"do not request another invisible detail chunk");
+    assert.equal(rig.fullClears,paints,"hidden data arrival must not paint");
+    visible=true;rig.editor.refresh(true);
+    await waitForReadQuiet(source,reads);
+    assert.equal(rig.wrap.dataset.waveformAvailability,"ready");
+    assert.ok(reads.length>1,"foreground resumes incomplete detail");
+    assert.equal(reads.filter(([start,count])=>start===first[0]&&count===first[1]).length,1,
+      "retain the completed first chunk across visibility changes");
   }finally{release();rig?.editor.setSource(null,48000);
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
     else delete globalThis.devicePixelRatio;}
