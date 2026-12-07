@@ -960,7 +960,18 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
     await set("granular-pitch-value","0.125");
     await set("player-loop-a","5000");
     await set("player-loop-b","16000");
+    const detailGeometryReady=()=>page.waitForFunction(()=>{
+      const canvas=document.querySelector("#wave-detail"),ratio=Math.min(devicePixelRatio||1,2);
+      return canvas?.clientWidth>0&&canvas.clientHeight>0&&
+        canvas.width===Math.round(canvas.clientWidth*ratio)&&
+        canvas.height===Math.round(canvas.clientHeight*ratio);
+    },{timeout:5000});
+    await detailGeometryReady();
+    const previousHeight=await page.$eval("#wave-detail",canvas=>canvas.height);
     await page.click("#main-tab-model");
+    await detailGeometryReady();
+    assert.notEqual(await page.$eval("#wave-detail",canvas=>canvas.height),previousHeight,
+      "stopped workspace tab switch updates the waveform backing size");
     assert.equal(await page.$eval("#lab-model",el=>el.value),"granular");
     assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"0.125");
     assert.equal(await page.$eval("#model-transport-host #play-main",el=>el.getClientRects().length>0),true);

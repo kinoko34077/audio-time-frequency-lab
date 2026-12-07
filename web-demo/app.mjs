@@ -648,7 +648,12 @@ function selectWorkspaceTab(target){
     btn.setAttribute("aria-selected",String(target===mode));
     btn.tabIndex=target===mode?0:-1;
   }
-  requestAnimationFrame(()=>{drawAudio();drawCurve();});
+  requestAnimationFrame(()=>{
+    drawAudio();drawCurve();
+    // A stopped transport has no periodic display frame to detect the new
+    // tab dimensions. The active playback loop still owns its own paint.
+    if(!state.raf)paintPlayhead(true);
+  });
 }
 for(const mode of ["player","model"]){
   $("#main-tab-"+mode).addEventListener("click",()=>selectWorkspaceTab(mode));
