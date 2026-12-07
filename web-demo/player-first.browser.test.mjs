@@ -967,11 +967,21 @@ test("U1/U5 primary Play routes to REAL selected live/PV/Granular engines and on
         canvas.height===Math.round(canvas.clientHeight*ratio);
     },{timeout:5000});
     await detailGeometryReady();
-    const previousHeight=await page.$eval("#wave-detail",canvas=>canvas.height);
+    const previousWidth=await page.$eval("#wave-detail",canvas=>canvas.width);
+    const originalViewport=page.viewport();
     await page.click("#main-tab-model");
+    assert.equal(await page.$eval("#wave-detail",canvas=>canvas.clientWidth),0,
+      "the model tab intentionally hides the player waveform");
+    // While the player is hidden a viewport resize cannot update its
+    // backing store. Returning to it must update without a periodic RAF.
+    await page.setViewport({...originalViewport,width:393,height:853});
+    await page.click("#main-tab-player");
     await detailGeometryReady();
-    assert.notEqual(await page.$eval("#wave-detail",canvas=>canvas.height),previousHeight,
-      "stopped workspace tab switch updates the waveform backing size");
+    assert.notEqual(await page.$eval("#wave-detail",canvas=>canvas.width),previousWidth,
+      "returning to the stopped player updates the waveform backing width");
+    await page.setViewport(originalViewport);
+    await detailGeometryReady();
+    await page.click("#main-tab-model");
     assert.equal(await page.$eval("#lab-model",el=>el.value),"granular");
     assert.equal(await page.$eval("#granular-pitch-value",el=>el.dataset.canonicalValue),"0.125");
     assert.equal(await page.$eval("#model-transport-host #play-main",el=>el.getClientRects().length>0),true);
