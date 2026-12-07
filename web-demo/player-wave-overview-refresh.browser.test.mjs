@@ -91,11 +91,15 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
       window.__waveClearEvents=[];
       window.__waveStrokePaths=[];
       window.__waveCurrentStrokeLines=0;
+      window.__waveRafRequests=0;
       const nativeRaf=window.requestAnimationFrame.bind(window);
-      window.requestAnimationFrame=callback=>nativeRaf(time=>{
-        window.__waveFrameTime=time;
-        callback(time);
-      });
+      window.requestAnimationFrame=callback=>{
+        window.__waveRafRequests++;
+        return nativeRaf(time=>{
+          window.__waveFrameTime=time;
+          callback(time);
+        });
+      };
       const clear=CanvasRenderingContext2D.prototype.clearRect;
       CanvasRenderingContext2D.prototype.clearRect=function(...args){
         if(this.canvas.id==="wave-detail")window.__waveClearEvents.push({
@@ -225,6 +229,14 @@ test("PCM and overview progress are coalesced to a single waveform paint per fra
     assert.ok(edgeWaveformFrames.every(frame=>frame.signal>=frame.source*.8),
       "the recorded source segment remains visible on every sampled playback frame: "+
       JSON.stringify(edgeWaveformFrames));
+    const idleFrames=await page.evaluate(async()=>{
+      // Wait for pending detail reads and the last one-shot paint to settle.
+      await new Promise(resolve=>setTimeout(resolve,300));
+      const before=window.__waveRafRequests;
+      await new Promise(resolve=>setTimeout(resolve,200));
+      return window.__waveRafRequests-before;
+    });
+    assert.equal(idleFrames,0,"paused transport must not schedule an idle display loop");
     const idleLabels=await page.evaluate(async()=>{
       const labels=["duration","wave-zoom-label"].map(id=>document.getElementById(id));
       const before=labels.map(label=>label.textContent);
