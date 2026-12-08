@@ -150,6 +150,17 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
       }
     };
     await waitForColors("LR");
+    const blend=await page.evaluate(async()=>{
+      const {drawOverviewPeaks}=await import("./waveform-range-peaks.mjs");
+      const c=document.createElement("canvas");c.style.width="16px";document.body.append(c);
+      drawOverviewPeaks(c,Array.from({length:16},()=>[[-.6,.2],[-.2,.6]]),{ratio:2,cssHeight:40,minWidth:1,channelView:"LR"});
+      const ctx=c.getContext("2d"),at=y=>Array.from(ctx.getImageData(8,y,1,1).data);
+      const result={left:at(56),right:at(24),overlap:at(40),empty:at(4)};c.remove();return result;
+    });
+    assert.deepEqual(blend.left,[117,217,197,255]);
+    assert.deepEqual(blend.right,[255,184,250,255]);
+    assert.ok(blend.overlap.slice(0,3).every((v,i)=>Math.abs(v-[117,157,193][i])<=1)&&blend.overlap[3]===255,JSON.stringify(blend));
+    assert.equal(blend.empty[3],0);
     // Normal settings expose the same existing inspector; changes affect
     // both waveforms immediately without changing the playhead or LR mode.
     await page.click("#settings-open");

@@ -48,7 +48,7 @@ function makeEditor(source,position=.5,callbacks={}){
   const waveSegments=[],previewRects=[],guides=[],guideLabels=[];let canvas;
   const channelSegments=[];
   const context=makeDrawingContext(waveSegments,()=>canvas.width,previewRects,guides,guideLabels,channelSegments);
-  const listeners=new Map();
+  const listeners=new Map(),pressedPointers=new Set();
   canvas={isConnected:true,clientWidth:320,clientHeight:120,width:0,height:0,
     addEventListener:(name,handler)=>listeners.set(name,handler),
     getContext:()=>context,getBoundingClientRect:()=>({left:0,width:320}),
@@ -94,7 +94,10 @@ function makeEditor(source,position=.5,callbacks={}){
     pointer(type,id,x,y=60){
       const handler=listeners.get(type);
       assert.ok(handler,"missing pointer listener "+type);
-      handler({pointerId:id,pointerType:"touch",button:0,isPrimary:true,
+      const isPrimary=type==="pointerdown"&&!pressedPointers.size;
+      if(type==="pointerdown")pressedPointers.add(id);
+      if(type==="pointerup"||type==="pointercancel")pressedPointers.delete(id);
+      handler({pointerId:id,pointerType:"touch",button:0,isPrimary,
         clientX:x,clientY:y,buttons:type==="pointerup"?0:1,
         preventDefault:noop});
     },
@@ -1159,16 +1162,17 @@ test("time guides share source ticks and dBFS guides share the linear signal axi
     };
     checkTime(rate,sourceFrames);
     const lower=60+amplitude*48,upper=60-amplitude*48;
-    const horizontal=rig.guides.filter(g=>g.y1===g.y2&&!g.minor);
+    const horizontal=rig.guides.filter(g=>g.y1===g.y2);
+    assert.ok(horizontal.every(g=>g.minor),"all amplitude guides use dashed subordinate lines");
     const minorHorizontal=rig.guides.filter(g=>g.y1===g.y2&&g.minor);
     assert.ok(minorHorizontal.length>0);
     for(const g of minorHorizontal){
       assert.deepEqual(g.dash,[1,3]);
-      assert.ok(horizontal.every(main=>Math.abs(main.y1-g.y1)>=9));
+      assert.ok(horizontal.filter(main=>main!==g).every(main=>Math.abs(main.y1-g.y1)>=9-.0001));
       assert.ok(Math.abs(g.y1-60)>=9);
       assert.ok(minorHorizontal.some(other=>Math.abs(other.y1+g.y1-120)<.0001));
     }
-    assert.ok(rig.guideLabels.length>0&&rig.guideLabels.every(g=>g.color==="#ffffff"&&!g.outlined));
+    assert.ok(rig.guideLabels.length>0&&rig.guideLabels.every(g=>g.color==="#ffffff7d"&&!g.outlined));
     assert.ok(horizontal.some(g=>Math.abs(g.y1-lower)<.0001));
     assert.ok(horizontal.some(g=>Math.abs(g.y1-upper)<.0001));
     near(rig.guideLabels.find(g=>g.label==="−6").y,lower);
@@ -1314,6 +1318,9 @@ test("three contacts and capture loss retain hold until the final release",()=>{
     rig.pointer("pointerdown",1,50,40);rig.pointer("pointerdown",2,250,80);
     rig.pointer("pointerdown",3,150,60);
     assert.equal(rig.wrap.dataset.interaction,"pinch");
+    rig.pointer("lostpointercapture",2,250,80);
+    assert.equal(rig.wrap.dataset.interaction,"pinch");
+    assert.deepEqual(states,[true]);
     rig.pointer("pointercancel",2,250,80);
     assert.equal(rig.wrap.dataset.interaction,"pinch");
     rig.pointer("pointerup",3,150,60);

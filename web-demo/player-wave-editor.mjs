@@ -760,6 +760,7 @@ export function createPlayerWaveEditor({
     // Exact L/R sample paths still break at every missing point.
     const half=width/spanFrames/2;
     const candidates=source?detailPeakCandidates():[];
+    const unavailable=[];
     for(const row of rows){
       if(selected.length&&selected.every(channel=>
         Number.isFinite(row.values?.[channel])))continue;
@@ -769,7 +770,7 @@ export function createPlayerWaveEditor({
       const peak=source&&previewAllowed()?
         sampledPeak(row.frame,row.frame+1,null,candidates):null;
       if(!peak||peak.missing||selected.some(channel=>!peak.peaks?.[channel]))
-        drawWaveformUnavailableBand(context,left,right,height,ratio);
+        unavailable.push([left,right]);
       if(!peak?.peaks)continue;
       // In a magnified sample cell, interpolate the envelope per backing
       // pixel rather than drawing one enlarged rectangle. Still no fake
@@ -818,6 +819,8 @@ export function createPlayerWaveEditor({
       }
       context.fill();
     }
+    context.globalCompositeOperation=context.canvas===canvas?"source-over":"destination-over";
+    for(const [left,right] of unavailable)drawWaveformUnavailableBand(context,left,right,height,ratio);
   }
   function drawSignal(context,width,height,c,ratio,clipStart=0,clipEnd=width){
     const fromX=clamp(Math.floor(clipStart),0,width);
@@ -840,9 +843,9 @@ export function createPlayerWaveEditor({
     const count=source?.channelCount??channels?.length??level?.channels?.length??2;
     const selected=signalChannelIndexes(count);
     const columns=[];
-    let missingStart=null;
+    let missingStart=null;const unavailable=[];
     const closeMissing=x=>{
-      if(missingStart!==null)drawWaveformUnavailableBand(context,missingStart,x,height,ratio);
+      if(missingStart!==null)unavailable.push([missingStart,x]);
       missingStart=null;
     };
     // Stroke coverage extends half a line width across the clip. Compute
@@ -879,6 +882,8 @@ export function createPlayerWaveEditor({
       }
       context.stroke();
     }
+    context.globalCompositeOperation=context.canvas===canvas?"source-over":"destination-over";
+    for(const [left,right] of unavailable)drawWaveformUnavailableBand(context,left,right,height,ratio);
     context.globalCompositeOperation="source-over";
     context.restore();
   }
@@ -1278,6 +1283,8 @@ export function createPlayerWaveEditor({
   }
   canvas.addEventListener("pointerdown",e=>{
     if(!frames||(e.pointerType==="mouse"&&e.button!==0))return;
+    // A new primary touch means the browser ended the old touch sequence.
+    if(e.pointerType==="touch"&&e.isPrimary&&pointers.size)cancelGesture();
     if(pointers.has(e.pointerId))return;
     const x=pos(e);
     pointers.set(e.pointerId,{x,y:e.clientY});
@@ -1300,7 +1307,7 @@ export function createPlayerWaveEditor({
     }
     e.preventDefault();
   });
-  canvas.addEventListener("pointermove",e=>{
+  function movePointer(e){
     if(!pointers.has(e.pointerId)||!frames)return;
     const point=pointers.get(e.pointerId);
     point.x=pos(e);point.y=e.clientY;
@@ -1357,8 +1364,8 @@ export function createPlayerWaveEditor({
       onAB(gesture.type,pointerFrame);
     }
     refresh(true);e.preventDefault();
-  });
-  canvas.addEventListener("pointerup",e=>{
+  }
+  function releasePointer(e){
     if(!pointers.has(e.pointerId))return;
     if(gesture?.id===e.pointerId&&gesture.type==="pan"&&
        !gesture.moved&&!gesture.suppressTap){
@@ -1366,11 +1373,24 @@ export function createPlayerWaveEditor({
       onPosition(clamp(where,0,frames-1)/rate,{start:false});
     }
     endGesture(e.pointerId,"release");
+  }
+  const cancelPointer=e=>{if(pointers.has(e.pointerId))endGesture(e.pointerId,"cancel");};
+  canvas.addEventListener("pointermove",movePointer);
+  canvas.addEventListener("pointerup",releasePointer);
+  canvas.addEventListener("pointercancel",cancelPointer);
+  // Losing capture is not necessarily physical finger release. Follow
+  // the still-active contact at window scope until its real up/cancel.
+  canvas.addEventListener("lostpointercapture",e=>{
+    if(!pointers.has(e.pointerId))return;
+    if(e.pointerType==="mouse"&&e.buttons===0){cancelPointer(e);return;}
+    try{canvas.setPointerCapture(e.pointerId);}catch{}
   });
-  for(const name of ["pointercancel","lostpointercapture"])
-    canvas.addEventListener(name,e=>{if(pointers.has(e.pointerId))endGesture(e.pointerId,"cancel");});
+  for(const [name,handler] of [["pointermove",movePointer],["pointerup",releasePointer],["pointercancel",cancelPointer]])
+    globalThis.addEventListener?.(name,e=>{
+      if(pointers.has(e.pointerId)&&!e.composedPath().includes(canvas))handler(e);
+    });
   globalThis.addEventListener?.("blur",cancelGesture);
-  if(typeof document!=="undefined")document.addEventListener("visibilitychange",()=>{
+  if(typeof document!=="undefined")document.addEventListener?.("visibilitychange",()=>{
     if(document.hidden)cancelGesture();
   });
   canvas.addEventListener("wheel",e=>{

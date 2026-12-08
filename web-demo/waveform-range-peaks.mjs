@@ -144,6 +144,7 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
   const stride=selected.length;
   const lows=new Float64Array(canvas.width*stride).fill(1);
   const highs=new Float64Array(canvas.width*stride).fill(-1);
+  const missingColumns=distinguishUnavailable?new Uint8Array(canvas.width):null;
   for(let x=0;x<canvas.width;x++){
     const from=Math.floor(x*summary.length/canvas.width);
     const to=Math.max(from+1,Math.floor((x+1)*summary.length/canvas.width));
@@ -175,8 +176,7 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
         highs[index]=Math.max(highs[index],high);
       }
     }else missing=true;
-    if(distinguishUnavailable&&missing)
-      drawWaveformUnavailableBand(ctx,x,x+1,height,ratio);
+    if(missingColumns&&missing)missingColumns[x]=1;
   }
   for(let channel=0;channel<selected.length;channel++){
     ctx.globalCompositeOperation=channelView==="LR"&&channel===1?"multiply":"source-over";
@@ -192,6 +192,9 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
     }
     ctx.stroke();
   }
+  ctx.globalCompositeOperation="destination-over";
+  if(missingColumns)for(let x=0;x<missingColumns.length;x++)if(missingColumns[x])
+    drawWaveformUnavailableBand(ctx,x,x+1,height,ratio);
   ctx.globalCompositeOperation="source-over";
 }
 

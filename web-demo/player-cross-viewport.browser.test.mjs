@@ -1000,6 +1000,12 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             touchPoints:[point(.35,1),point(.65,2)]});
           await touch.send("Input.dispatchTouchEvent",{type:"touchMove",
             touchPoints:[point(.18,1),point(.82,2)]});
+          await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[point(.18,1)]});
+          await page.waitForFunction(()=>document.querySelector(".wave-detail-wrap").dataset.interaction==="pan");
+          const beforePan=await page.$eval("#wave-detail",el=>Number(el.getAttribute("aria-valuenow")));
+          await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point(.48,1)]});
+          await page.waitForFunction(before=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))!==before,{},beforePan);
+          assert.equal(await page.$eval(".wave-detail-wrap",el=>el.dataset.interaction),"pan");
           await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
           const zoomed=await page.$eval("#wave-zoom-label",el=>el.textContent);
           assert.notEqual(zoomed,original,
