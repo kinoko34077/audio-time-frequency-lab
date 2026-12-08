@@ -1678,9 +1678,15 @@ body.model-lab:not([data-legacy-tools="1"]) :is(#main-player-panel,#model-transp
 #elapsed{pointer-events:auto;border:0;background:transparent;padding:0 5px;color:inherit;font:inherit;
   text-decoration:underline dotted;text-underline-offset:2px;border-radius:3px}
 #elapsed:disabled{opacity:1;text-decoration:none;cursor:default}
-#source-precision[open]{height:auto;width:100%;max-width:none;min-width:0;position:static;border:1px solid #36515a;border-radius:7px;margin:4px 0;background:#0c1e24}
-#precision-form{display:flex;flex-direction:column;min-height:0}
-#source-precision .settings-body{padding:9px 12px;min-height:0;overflow:auto}
+#source-precision[open]{position:fixed;z-index:40;top:max(8px,env(safe-area-inset-top));
+  right:max(8px,env(safe-area-inset-right));width:min(310px,calc(100vw - 16px));min-width:0;
+  max-height:min(420px,52dvh);margin:0;border:1px solid #36515a;border-radius:10px;
+  background:#0c1e24;box-shadow:0 8px 26px #0009;overflow:hidden;display:flex;flex-direction:column}
+#precision-form{display:flex;flex-direction:column;min-height:0;max-height:inherit;overflow:hidden}
+#source-precision .settings-head,#source-precision .settings-foot{padding:7px 10px;flex-shrink:0}
+#source-precision .settings-head h2{font-size:14px;margin:0}
+#source-precision .settings-body{padding:7px 10px;min-height:0;overflow:auto;overscroll-behavior:contain}
+#source-precision .settings-foot button{padding:6px;min-width:0}
 #source-precision input{width:100%;min-width:0;background:#0c1e24;color:inherit;
   border:1px solid #3b595e;border-radius:7px;padding:7px;font-size:16px}
 #precision-target{font-size:16px}
@@ -1752,3 +1758,12 @@ body.model-lab .inline-number input[type=number][readonly]:focus-visible{outline
 #granular-rate-link[aria-pressed="true"]{color:#70e6bb;background:#173b37}
 #granular-rate-link:focus-visible{outline:2px solid #a0ebd5;outline-offset:-1px}
 #granular-rate-link:disabled{opacity:.4}
+
+/* Normal settings expose the existing opt-in inspector, not a second editor. */
+#model-settings-host #debug-settings{border:0;border-top:1px solid #2e4b4f;margin:0 14px 10px;padding:6px 0 0;min-width:0}
+#model-settings-host #debug-settings legend{font-size:11px;color:#b7cfcd}
+#model-settings-host #debug-settings .setting-checkbox{font-size:12px;display:flex;align-items:center;gap:6px;margin:0}
+#model-settings-host #debug-settings .setting-help{margin:3px 0;font-size:10px;line-height:1.35}
+.wave-detail-wrap{background:var(--atf-wave-background,#0a1e27)}
+.wave-editor .wave-wrap{background:var(--atf-overview-background,#0a1c20)}
+.wave-detail-ruler{color:var(--atf-wave-label,#ffffff)}

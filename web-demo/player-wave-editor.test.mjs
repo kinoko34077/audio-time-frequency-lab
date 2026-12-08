@@ -33,8 +33,8 @@ function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],
         channelSegments.push({color:target.strokeStyle,x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
       if(target.strokeStyle==="#75d9c5"&&lastPoint)
         segments.push({x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
-      if(["#33595f99","#33595f66","#33595f40"].includes(target.strokeStyle)&&lastPoint)
-        guides.push({x1:lastPoint.x,y1:lastPoint.y,x2:x,y2:y,minor:target.strokeStyle==="#33595f40",dash:dash.slice()});
+      if(["#33595f99","#33595f73"].includes(target.strokeStyle)&&lastPoint)
+        guides.push({x1:lastPoint.x,y1:lastPoint.y,x2:x,y2:y,minor:target.strokeStyle==="#33595f73",dash:dash.slice()});
       lastPoint={x,y};
     };
     return target[key]??(()=>{});
@@ -1287,4 +1287,18 @@ test("hidden detail stops after the current bounded read and resumes the same ca
   }finally{release();rig?.editor.setSource(null,48000);
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
     else delete globalThis.devicePixelRatio;}
+});
+
+
+test("waveform appearance validates color values and preserves default palette",async()=>{
+  const {normalizeWaveformAppearance,DEFAULT_WAVEFORM_APPEARANCE,getWaveformAppearance,setWaveformAppearance,waveformChannelColor}=await import("./waveform-appearance.mjs");
+  const next=normalizeWaveformAppearance({left:"#FF000080",right:"invalid",unknown:"#123456"});
+  assert.equal(next.left,"#ff000080");assert.equal(next.right,DEFAULT_WAVEFORM_APPEARANCE.right);
+  assert.equal(Object.hasOwn(next,"unknown"),false);
+  assert.equal(next.minorGrid,"#33595f73");
+  try{
+    setWaveformAppearance(next,{persist:false});
+    assert.equal(waveformChannelColor(0),"#ff000080");
+    assert.equal(getWaveformAppearance().right,DEFAULT_WAVEFORM_APPEARANCE.right);
+  }finally{setWaveformAppearance(DEFAULT_WAVEFORM_APPEARANCE,{persist:false});}
 });

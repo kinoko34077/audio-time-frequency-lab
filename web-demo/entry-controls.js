@@ -11,6 +11,7 @@
   const opener=$("#settings-open");
   if(document.body.dataset.legacyTools!=="1"){
     $("#model-settings-host").appendChild($("#audio-lab"));
+    $("#model-settings-host").appendChild($("#debug-settings"));
     for(const id of ["stop","play-dry","play-wet"]){
       const control=$("#"+id);
       control.hidden=true;
@@ -36,12 +37,12 @@
   catch{debug.checked=initiallyRequested;}
   const debugFeedback=$("#debug-mode-feedback");
   let debugRevision=0;
-  debug.addEventListener("change",async()=>{
+  async function updateDebug(persist){
     const revision=++debugRevision;
     const enabled=debug.checked;
     debugFeedback.hidden=true;
     debugFeedback.textContent="";
-    try{localStorage.setItem(debugKey,enabled?"1":"0");}catch{}
+    if(persist)try{localStorage.setItem(debugKey,enabled?"1":"0");}catch{}
     if(!enabled){
       // Explicit settings switch takes precedence over a stale URL opt-in.
       const url=new URL(location.href);
@@ -53,10 +54,7 @@
     try{
       await import("./visual-editor.mjs");
       // A late module must not re-enable an inspector after an OFF gesture.
-      if(revision!==debugRevision||!debug.checked){
-        window.dispatchEvent(new CustomEvent("fw:debug-change",{detail:{enabled:false}}));
-        return;
-      }
+      if(revision!==debugRevision||!debug.checked)return;
       window.dispatchEvent(new CustomEvent("fw:debug-change",{detail:{enabled:true}}));
     }catch(error){
       if(revision!==debugRevision||!debug.checked)return;
@@ -66,7 +64,9 @@
       debugFeedback.hidden=false;
       console.warn("Frequency Warp debug editor could not load",error);
     }
-  });
+  }
+  debug.addEventListener("change",()=>void updateDebug(true));
+  if(debug.checked)void updateDebug(false);
   for(const tip of document.querySelectorAll("details.info-tip,details.help-inline")){
     const close=()=>tip.open=false;
     tip.addEventListener("pointerenter",e=>{if(e.pointerType==="mouse")tip.open=true;});
