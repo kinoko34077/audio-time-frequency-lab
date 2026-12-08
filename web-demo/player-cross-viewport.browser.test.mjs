@@ -189,7 +189,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             loopOrder:[...document.querySelectorAll(".player-loop-toolbar>*")]
               .filter(element=>!element.hidden)
               .map(element=>element.id),
-            footer:box(".below-workspace footer"),
+            footer:box("#main-player-panel"),
             studio:{scrollHeight:studio.scrollHeight,clientHeight:studio.clientHeight},
             stopVisible:document.querySelector("#stop").getClientRects().length>0,
             dryVisible:document.querySelector("#play-dry").getClientRects().length>0};
@@ -257,11 +257,11 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             "A/B actions must remain below speed and pitch controls: "+
               JSON.stringify({loop:geometry.loop,tune:geometry.tune}));
           assert.ok(geometry.footer.bottom<=geometry.height-4,
-            "the PWA footer must fit inside the short phone viewport: "+
+            "the PWA player must fit inside the short phone viewport: "+
               JSON.stringify({footer:geometry.footer,height:geometry.height,
                 wave:geometry.wave}));
           assert.ok(geometry.studio.scrollHeight<=geometry.studio.clientHeight+1,
-            "the short phone player must not hide its footer in internal vertical overflow: "+
+            "the short phone player must not create internal vertical overflow: "+
               JSON.stringify(geometry.studio));
         }
         assert.ok(geometry.wave.top<geometry.play.top&&

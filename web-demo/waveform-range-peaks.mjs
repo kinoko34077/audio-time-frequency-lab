@@ -179,6 +179,7 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
       drawWaveformUnavailableBand(ctx,x,x+1,height,ratio);
   }
   for(let channel=0;channel<selected.length;channel++){
+    ctx.globalCompositeOperation=channelView==="LR"&&channel===1?"multiply":"source-over";
     ctx.strokeStyle=channelView==="aggregate"?signalColor:
       waveformChannelColor(selected[channel]);
     ctx.lineWidth=ratio;ctx.beginPath();
@@ -191,6 +192,7 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
     }
     ctx.stroke();
   }
+  ctx.globalCompositeOperation="source-over";
 }
 
 // Single generation owner on the reader. Consumers own identity and repaint.

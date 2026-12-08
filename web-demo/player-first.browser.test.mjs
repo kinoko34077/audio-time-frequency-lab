@@ -1388,6 +1388,13 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
       return getComputedStyle(el).position==="fixed"&&el.parentElement===document.body&&
         r.width<=310.1&&r.left>=0&&r.right<=innerWidth+.1&&r.bottom<=innerHeight+.1;
     }),true,"precision editor fits the viewport outside normal layout");
+    await page.waitForFunction(()=>document.querySelector("#source-precision .settings-head").style.cursor==="grab");
+    const floatingBefore=await page.$eval("#source-precision",el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y};});
+    const grip=await page.$eval("#source-precision .settings-head",el=>{const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+    await page.mouse.move(grip.x,grip.y);await page.mouse.down();await page.mouse.move(grip.x-32,grip.y+42,{steps:5});await page.mouse.up();
+    const floatingAfter=await page.$eval("#source-precision",el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y};});
+    assert.ok(Math.abs(floatingAfter.x-floatingBefore.x)+Math.abs(floatingAfter.y-floatingBefore.y)>20,"precision floating window follows drag");
+    assert.deepEqual(await page.$eval("#wave-detail",el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height,el.width,el.height];}),playerBefore);
     assert.equal(await page.$eval("#play-main",el=>{el.scrollIntoView({block:"nearest"});const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true,"inline editor must not make playback inert");
     const beforePrecision=await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow"));
     const typePrecision=async(selector,value)=>page.$eval(selector,(el,value)=>{

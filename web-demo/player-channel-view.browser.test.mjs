@@ -88,7 +88,7 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
         if(markerX!==null&&Math.abs(x-markerX)<=markerRadius)continue;
         const r=data[i],g=data[i+1],b=data[i+2];
         if(r<155&&g>180&&b>160&&g>b)left++;
-        if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
+        if((r>200&&g>140&&g<220&&b>210)||(r>95&&r<135&&g>135&&g<175&&b>175&&b<210))right++;
       }
       return {left,right};
     });
@@ -110,7 +110,7 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
             if(markerX!==null&&Math.abs(x-markerX)<=markerRadius)continue;
             const r=data[i],g=data[i+1],b=data[i+2];
             if(r<155&&g>180&&b>160&&g>b)left++;
-            if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
+            if((r>200&&g>140&&g<220&&b>210)||(r>95&&r<135&&g>135&&g<175&&b>175&&b<210))right++;
           }
           return view==="LR"?left>0&&right>0:
             view==="L"?left>0&&right===0:left===0&&right>0;
@@ -131,7 +131,7 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
             if(markerX!==null&&Math.abs(x-markerX)<=markerRadius)continue;
             const r=data[i],g=data[i+1],b=data[i+2];
             if(r<155&&g>180&&b>160&&g>b)left++;
-            if(r>100&&r<180&&g>150&&g<215&&b>225)right++;
+            if((r>200&&g>140&&g<220&&b>210)||(r>95&&r<135&&g>135&&g<175&&b>175&&b<210))right++;
             if(g>b+20&&g>r+25)greenDominant++;
             if(b>g+20&&b>r+25)blueDominant++;
             if(r>20||g>35||b>40)nonBackground++;

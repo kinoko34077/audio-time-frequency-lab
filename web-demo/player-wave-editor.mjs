@@ -319,6 +319,7 @@ export function createPlayerWaveEditor({
     detailRetryTimer=null;detailFailedKey=null;detailRetriedKey=null;
   }
   function setSource(nextChannels,nextRate){
+    cancelGesture();
     source=nextChannels&&typeof nextChannels.read==='function'?
       nextChannels:null;
     channels=source?null:nextChannels;
@@ -781,6 +782,7 @@ export function createPlayerWaveEditor({
         const position=row.frame+.5+(x+.5-row.x)*spanFrames/width;
         const display=sampledPeak(row.frame,row.frame+1,null,candidates,position,seam);
         for(const channel of selected){
+          context.globalCompositeOperation=channelView==="LR"&&channel===1&&context.canvas!==canvas?"multiply":"source-over";
           const pair=display?.peaks?.[channel]??peak.peaks[channel];
           if(!pair)continue;
           context.fillStyle=waveformChannelColor(channel);
@@ -790,9 +792,11 @@ export function createPlayerWaveEditor({
         }
       }
     }
+    context.globalCompositeOperation="source-over";
     const dots=width/spanFrames>=4*ratio;
     const radius=Math.max(1,1.5*ratio);
     for(const channel of selected){
+      context.globalCompositeOperation=channelView==="LR"&&channel===1&&context.canvas!==canvas?"multiply":"source-over";
       const color=waveformChannelColor(channel);
       context.strokeStyle=color;context.lineWidth=Math.max(1,ratio);
       context.beginPath();let connected=false;
@@ -826,6 +830,7 @@ export function createPlayerWaveEditor({
     if(context.canvas!==canvas)context.clearRect(fromX,0,toX-fromX,height);
     if(sampleMode(width,ratio)){
       drawExactSamples(context,width,height,c,ratio);
+      context.globalCompositeOperation="source-over";
       context.restore();return;
     }
     const start=c-spanFrames/2,samplesPerPixel=spanFrames/width;
@@ -863,6 +868,7 @@ export function createPlayerWaveEditor({
     closeMissing(drawTo);
     for(let channel=0;channel<selected.length;channel++){
       const index=selected[channel];
+      context.globalCompositeOperation=channelView==="LR"&&channel===1&&context.canvas!==canvas?"multiply":"source-over";
       context.strokeStyle=waveformChannelColor(index);
       context.lineWidth=Math.max(1,ratio);context.beginPath();
       for(const column of columns){
@@ -873,6 +879,7 @@ export function createPlayerWaveEditor({
       }
       context.stroke();
     }
+    context.globalCompositeOperation="source-over";
     context.restore();
   }
   function updateSignalBuffer(buffers,c,width,height,ratio,baseChanged,positionChanged){
@@ -1039,7 +1046,7 @@ export function createPlayerWaveEditor({
       // Keep the linear PCM axis and mirror its guides about zero amplitude.
       // Omit crowded guides rather than move their true amplitude positions.
       const dbGuides=[];let previousY=Infinity;
-      context.strokeStyle=palette.majorGrid;context.beginPath();
+      context.strokeStyle=palette.minorGrid;context.setLineDash([ratio,3*ratio]);context.beginPath();
       for(const db of [0,-6,-12,-18,-24]){
         const magnitude=10**(db/20),y=amplitudeY(-magnitude,height);
         if(previousY-y<11.5*ratio||y-height/2<9*ratio)continue;
@@ -1215,53 +1222,69 @@ export function createPlayerWaveEditor({
     }
     return null;
   }
+  function pinchPair(){
+    const [a,b]=pointers.values();
+    return {mid:(a.x+b.x)/2,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+  }
+  function discardPinch(g){
+    clearTimeout(g?.idleTimer);
+    if(g?.midpointFrame){
+      if(typeof cancelAnimationFrame==="function")cancelAnimationFrame(g.midpointFrame);
+      else clearTimeout(g.midpointFrame);
+      g.midpointFrame=0;g.pendingMid=NaN;
+    }
+  }
+  function beginPinch(){
+    const {mid,distance}=pinchPair();
+    if(!active){active=true;onScrubState(true);}
+    const frame=center();
+    discardPinch(gesture);
+    onScrubMotion(0,"hold",frame);
+    gesture={type:"pinch",distance,lastMid:mid,lastFrame:frame,framePosition:frame,
+      lastMoveTime:performance.now(),lastMovedAt:-Infinity,velocity:0,
+      moved:false,idleTimer:null,midpointFrame:0,pendingMid:NaN};
+    wrap.dataset.interaction="pinch";
+  }
+  function cancelGesture(){
+    if(!pointers.size&&!gesture&&!active)return;
+    discardPinch(gesture);
+    const ids=[...pointers.keys()];
+    pointers.clear();gesture=null;wrap.removeAttribute("data-interaction");
+    if(active){onScrubMotion(0,"cancel");active=false;onScrubState(false);}
+    for(const id of ids)try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch{}
+  }
   function endGesture(id,reason="release"){
     const ending=gesture;
-    if(ending?.type==="pinch")flushPinchMidpoint(ending);
-    const lastPinchRelease=ending?.type==="pinch"&&pointers.size===2;
-    if(ending?.type==="pan"&&ending.id===id)finishScrub(ending,reason);
-    else if(lastPinchRelease){
-      clearTimeout(ending.idleTimer);
-      ending.velocity=0;ending.lastMovedAt=-Infinity;
-      onScrubMotion(0,"hold",ending.lastFrame);
-    }
+    if(ending?.type==="pinch"&&reason==="release")flushPinchMidpoint(ending);
+    discardPinch(ending);
     pointers.delete(id);
     try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch{}
-    if(pointers.size===0){gesture=null;wrap.removeAttribute("data-interaction");
+    if(!pointers.size){
+      finishScrub(ending,reason);gesture=null;wrap.removeAttribute("data-interaction");
       if(active){active=false;onScrubState(false);}
-    }else if(pointers.size===1){
+    }else if(pointers.size>=2){
+      beginPinch();
+    }else{
       const [firstId,p]=pointers.entries().next().value;
-      // A remaining finger after pinch is not a new tap on the waveform.
-      // It may begin a deliberate pan, but lifting without movement must
-      // never accidentally seek to that finger's horizontal position.
       const frame=center();
+      if(!active){active=true;onScrubState(true);}
+      onScrubMotion(0,"hold",frame);
       gesture={type:"pan",id:firstId,x:p.x,frame,moved:false,lastSeekFrame:frame,
-        lastMoveTime:performance.now(),
-        lastMovedAt:-Infinity,velocity:0,idleTimer:null,
-        suppressTap:true,fromPinch:ending?.type==="pinch"||ending?.fromPinch};
+        lastMoveTime:performance.now(),lastMovedAt:-Infinity,velocity:0,idleTimer:null,
+        suppressTap:true,fromPinch:true};
       wrap.dataset.interaction="pan";
     }
     refresh(true);
   }
   canvas.addEventListener("pointerdown",e=>{
     if(!frames||(e.pointerType==="mouse"&&e.button!==0))return;
+    if(pointers.has(e.pointerId))return;
     const x=pos(e);
-    pointers.set(e.pointerId,{x});
+    pointers.set(e.pointerId,{x,y:e.clientY});
     try{canvas.setPointerCapture(e.pointerId);}catch{}
-    if(pointers.size===2){
-      const pts=[...pointers.values()],mid=(pts[0].x+pts[1].x)/2;
-      const frame=center();
-      if(!active){active=true;onScrubState(true);}
-      clearTimeout(gesture?.idleTimer);
-      // Keep the shared source clock held as the gesture changes from one
-      // finger to two. A stationary midpoint changes zoom only; moving the
-      // midpoint below is the only action that moves the source sample.
-      onScrubMotion(0,"hold",frame);
-      gesture={type:"pinch",distance:Math.max(1,Math.abs(pts[0].x-pts[1].x)),
-        span:spanFrames,center:frame,mid,lastMid:mid,lastFrame:frame,framePosition:frame,
-        lastMoveTime:performance.now(),lastMovedAt:-Infinity,velocity:0,
-        moved:false,idleTimer:null,midpointFrame:0,pendingMid:NaN};
-      wrap.dataset.interaction="pinch";e.preventDefault();return;
+    if(pointers.size>=2){
+      if(pointers.size===2||gesture?.type!=="pinch")beginPinch();
+      e.preventDefault();return;
     }
     const c=center(),hit=markerHit(e),target=hit?.edge||"pan";
     if(hit)onScrubMotion(0,"cancel");
@@ -1279,12 +1302,14 @@ export function createPlayerWaveEditor({
   });
   canvas.addEventListener("pointermove",e=>{
     if(!pointers.has(e.pointerId)||!frames)return;
-    pointers.get(e.pointerId).x=pos(e);
+    const point=pointers.get(e.pointerId);
+    point.x=pos(e);point.y=e.clientY;
     if(!gesture)return;
     if(gesture.type==="pinch"&&pointers.size>=2){
-      const pts=[...pointers.values()],mid=(pts[0].x+pts[1].x)/2;
-      const length=Math.max(1,Math.abs(pts[0].x-pts[1].x));
-      spanFrames=clamp(gesture.span*gesture.distance/length,2,Math.max(2,frames));
+      if(![...pointers.keys()].slice(0,2).includes(e.pointerId))return;
+      const {mid,distance}=pinchPair();
+      spanFrames=clamp(spanFrames*gesture.distance/distance,2,Math.max(2,frames));
+      gesture.distance=distance;
       gesture.pendingMid=mid;
       if(!gesture.midpointFrame){
         const g=gesture;
@@ -1299,8 +1324,8 @@ export function createPlayerWaveEditor({
     if(Math.abs(delta)>3)gesture.moved=true;
     if(!gesture.moved)return;
     if(gesture.type==="pan"){
-      if(!active){ // A deliberate pan after a pinch may begin a new scrub.
-        active=true;onScrubState(true);onScrubMotion(0,"hold",center());onStart();
+      if(!active){
+        active=true;onScrubState(true);onScrubMotion(0,"hold",center());
       }
       const next=clamp(Math.round(gesture.frame-delta*spanFrames/canvas.clientWidth),0,frames-1);
       if(!gesture.auditionStarted){
@@ -1344,6 +1369,10 @@ export function createPlayerWaveEditor({
   });
   for(const name of ["pointercancel","lostpointercapture"])
     canvas.addEventListener(name,e=>{if(pointers.has(e.pointerId))endGesture(e.pointerId,"cancel");});
+  globalThis.addEventListener?.("blur",cancelGesture);
+  if(typeof document!=="undefined")document.addEventListener("visibilitychange",()=>{
+    if(document.hidden)cancelGesture();
+  });
   canvas.addEventListener("wheel",e=>{
     if(!frames)return;
     e.preventDefault();onScrubMotion(0,"cancel");

@@ -823,6 +823,7 @@ function applyABRange(next,{enabled=ab.enabled,hint="A/B区間を更新しまし
 // One transient precision surface, with a source-fenced draft. No input
 // is sent to playback/loop state until the user explicitly applies it.
 const precisionPanel=$("#source-precision");
+let precisionDrag=null;
 function closePrecision(){
   precisionPanel.hidden=true;precisionPanel.removeAttribute("open");precisionDraft=null;
   $("#position-options").setAttribute("aria-expanded","false");
@@ -901,6 +902,11 @@ $("#position-options").addEventListener("click",()=>{
   precisionDraft={source:state.source||state.dry,frames:sourceFrames(),rate:state.decoded.sampleRate,
     loop:{...ab},markers:loopMarkers,markerFrame:null,position:currentSourceFrame(),frame:0,valid:true};
   precisionTarget.value="seek";loadPrecisionTarget();precisionPanel.hidden=false;precisionPanel.setAttribute("open","");
+  if(precisionDrag)precisionDrag.restore();
+  else void import("./visual-editor-interactions.mjs").then(({initFloatingPanelDrag})=>{
+    if(!precisionDrag)precisionDrag=initFloatingPanelDrag({host:precisionPanel,head:precisionPanel.querySelector(".settings-head"),storageKey:"audio-lab:precision-position:v1"});
+    if(!precisionPanel.hidden)precisionDrag.restore();
+  }).catch(error=>console.warn("Position editor drag unavailable",error));
   $("#position-options").setAttribute("aria-expanded","true");
 });
 precisionTarget.addEventListener("change",()=>{if(precisionDraft)loadPrecisionTarget();});
