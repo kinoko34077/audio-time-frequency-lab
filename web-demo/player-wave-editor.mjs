@@ -756,6 +756,17 @@ export function createPlayerWaveEditor({
     const count=source?.channelCount??channels?.length??
       Math.max(1,...rows.map(row=>row.values?.length??0));
     const selected=displayedChannelIndexes(count);
+    // In sample mode the shift buffer is otherwise unused (full redraw).
+    // Assemble R's complete path, dots and preview on that transparent layer
+    // before multiplying it once with L, never R with its own raster.
+    const rightLayer=channelView==="LR"&&context.canvas===signalCanvas?
+      signalShiftCanvas.getContext("2d"):null;
+    if(rightLayer){
+      rightLayer.globalCompositeOperation="source-over";
+      rightLayer.clearRect(0,0,width,height);
+    }
+    const layerFor=channel=>channel===1&&rightLayer?rightLayer:context;
+    context.globalCompositeOperation="source-over";
     // Draw only the missing cells from the already measured envelope.
     // Exact L/R sample paths still break at every missing point.
     const half=width/spanFrames/2;
@@ -783,13 +794,13 @@ export function createPlayerWaveEditor({
         const position=row.frame+.5+(x+.5-row.x)*spanFrames/width;
         const display=sampledPeak(row.frame,row.frame+1,null,candidates,position,seam);
         for(const channel of selected){
-          context.globalCompositeOperation=channelView==="LR"&&channel===1&&context.canvas!==canvas?"multiply":"source-over";
+          const layer=layerFor(channel);
           const pair=display?.peaks?.[channel]??peak.peaks[channel];
           if(!pair)continue;
-          context.fillStyle=waveformChannelColor(channel);
+          layer.fillStyle=waveformChannelColor(channel);
           const top=amplitudeY(pair[1],height);
           const bottom=amplitudeY(pair[0],height);
-          context.fillRect(x,top,1,Math.max(ratio,bottom-top));
+          layer.fillRect(x,top,1,Math.max(ratio,bottom-top));
         }
       }
     }
@@ -797,27 +808,31 @@ export function createPlayerWaveEditor({
     const dots=width/spanFrames>=4*ratio;
     const radius=Math.max(1,1.5*ratio);
     for(const channel of selected){
-      context.globalCompositeOperation=channelView==="LR"&&channel===1&&context.canvas!==canvas?"multiply":"source-over";
+      const layer=layerFor(channel);
       const color=waveformChannelColor(channel);
-      context.strokeStyle=color;context.lineWidth=Math.max(1,ratio);
-      context.beginPath();let connected=false;
+      layer.strokeStyle=color;layer.lineWidth=Math.max(1,ratio);
+      layer.beginPath();let connected=false;
       for(const row of rows){
         const value=row.values?.[channel];
         if(!Number.isFinite(value)){connected=false;continue;}
         const y=amplitudeY(value,height);
-        if(connected)context.lineTo(row.x,y);else context.moveTo(row.x,y);
+        if(connected)layer.lineTo(row.x,y);else layer.moveTo(row.x,y);
         connected=true;
       }
-      context.stroke();
+      layer.stroke();
       if(!dots)continue;
-      context.fillStyle=color;context.beginPath();
+      layer.fillStyle=color;layer.beginPath();
       for(const row of rows){
         const value=row.values?.[channel];
         if(!Number.isFinite(value))continue;
         const y=amplitudeY(value,height);
-        context.moveTo(row.x+radius,y);context.arc(row.x,y,radius,0,2*Math.PI);
+        layer.moveTo(row.x+radius,y);layer.arc(row.x,y,radius,0,2*Math.PI);
       }
-      context.fill();
+      layer.fill();
+    }
+    if(rightLayer){
+      context.globalCompositeOperation="multiply";
+      context.drawImage(signalShiftCanvas,0,0);
     }
     context.globalCompositeOperation=context.canvas===canvas?"source-over":"destination-over";
     for(const [left,right] of unavailable)drawWaveformUnavailableBand(context,left,right,height,ratio);

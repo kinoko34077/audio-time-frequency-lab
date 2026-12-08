@@ -161,6 +161,26 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
     assert.deepEqual(blend.right,[255,184,250,255]);
     assert.ok(blend.overlap.slice(0,3).every((v,i)=>Math.abs(v-[117,157,193][i])<=1)&&blend.overlap[3]===255,JSON.stringify(blend));
     assert.equal(blend.empty[3],0);
+    const sampleBlend=await page.evaluate(async()=>{
+      const {createPlayerWaveEditor}=await import("./player-wave-editor.mjs");
+      const wrap=document.createElement("div");wrap.style.cssText="position:fixed;left:-1000px;top:0;width:128px;height:100px";
+      const canvas=document.createElement("canvas");canvas.style.cssText="display:block;width:128px;height:100px";
+      wrap.append(canvas);document.body.append(wrap);
+      const node=()=>document.createElement("div");
+      const editor=createPlayerWaveEditor({canvas,wrap,overviewSelection:node(),markerA:node(),markerB:node(),
+        zoomIn:node(),zoomOut:node(),zoomLabel:node(),getPosition:()=>4/48000,onPosition(){},onStart(){},
+        onAB:()=>({a:0,b:8,enabled:false}),onScrubState(){}});
+      const at=value=>Array.from(canvas.getContext("2d").getImageData(Math.floor(canvas.width/2),
+        Math.floor(canvas.height*(.5-.4*value)),1,1).data);
+      try{
+        editor.setSource([new Float32Array(8).fill(.25),new Float32Array(8).fill(-.5)],48000);
+        const separate=at(-.5);
+        editor.setSource([new Float32Array(8).fill(.25),new Float32Array(8).fill(.25)],48000);
+        return {separate,overlap:at(.25)};
+      }finally{editor.setSource(null,48000);wrap.remove();}
+    });
+    assert.deepEqual(sampleBlend.separate,[255,184,250,255],"R-only sample dot must not multiply with its own line");
+    assert.ok(sampleBlend.overlap.slice(0,3).every((v,i)=>Math.abs(v-[117,157,193][i])<=1)&&sampleBlend.overlap[3]===255,JSON.stringify(sampleBlend));
     // Normal settings expose the same existing inspector; changes affect
     // both waveforms immediately without changing the playhead or LR mode.
     await page.click("#settings-open");
