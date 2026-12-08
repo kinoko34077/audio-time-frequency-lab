@@ -996,17 +996,22 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             id,x:Math.round(wave.x+wave.width*fraction),
             y:Math.round(wave.y+wave.height*.42)
           });
-          await touch.send("Input.dispatchTouchEvent",{type:"touchStart",
-            touchPoints:[point(.35,1),point(.65,2)]});
-          await touch.send("Input.dispatchTouchEvent",{type:"touchMove",
-            touchPoints:[point(.18,1),point(.82,2)]});
-          await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[point(.18,1)]});
+          const first=point(.35,1),second=point(.65,2);
+          const fingerA=await page.touchscreen.touchStart(first.x,first.y);
+          const fingerB=await page.touchscreen.touchStart(second.x,second.y);
+          const aZoom=point(.18,1),bZoom=point(.82,2);
+          await fingerA.move(aZoom.x,aZoom.y);await fingerB.move(bZoom.x,bZoom.y);
+          await fingerB.end();
           await page.waitForFunction(()=>document.querySelector(".wave-detail-wrap").dataset.interaction==="pan");
           const beforePan=await page.$eval("#wave-detail",el=>Number(el.getAttribute("aria-valuenow")));
-          await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point(.48,1)]});
-          await page.waitForFunction(before=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))!==before,{},beforePan);
+          // Move toward the interior from either endpoint, so a valid
+          // clamped source coordinate cannot make the assertion ambiguous.
+          const max=await page.$eval("#wave-detail",el=>Number(el.getAttribute("aria-valuemax")));
+          const pan=point(beforePan<max/2?.05:.48,1);
+          await fingerA.move(pan.x,pan.y);
+          await page.waitForFunction(before=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))!==before,{timeout:5000},beforePan);
           assert.equal(await page.$eval(".wave-detail-wrap",el=>el.dataset.interaction),"pan");
-          await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+          await fingerA.end();
           const zoomed=await page.$eval("#wave-zoom-label",el=>el.textContent);
           assert.notEqual(zoomed,original,
             "real two-touch pinch must change waveform zoom on Android-size window");

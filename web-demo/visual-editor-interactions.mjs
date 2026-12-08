@@ -68,7 +68,7 @@ export function initEditorInteractions({host,shadow,choose,getSelected,isPicking
     +'#fw-context-menu button:hover:not(:disabled){background:#32695b}#fw-context-menu button:disabled{opacity:.4}'
     +':host(.collapsed) #fw-context-menu{display:none!important}';
   shadow.append(rules);
-  const {relocate}=initFloatingPanelDrag({host,head});
+  const {relocate,restore}=initFloatingPanelDrag({host,head});
   shadow.querySelector('[data-action="collapse"]').addEventListener('click',()=>{
     menu.hidden=true;requestAnimationFrame(()=>{
       if(host.style.left){const r=host.getBoundingClientRect();relocate(r.left,r.top);}
@@ -176,5 +176,5 @@ export function initEditorInteractions({host,shadow,choose,getSelected,isPicking
     const key=event.key.toLowerCase();
     if(['x','c','v'].includes(key)&&getSelected()){event.preventDefault();act(key==='x'?'cut':key==='c'?'copy':'paste');}
   },true);
-  return {hideMenu,refresh,relocate};
+  return {restore,hideMenu,refresh,relocate};
 }

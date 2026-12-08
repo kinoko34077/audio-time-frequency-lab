@@ -1347,3 +1347,23 @@ test("vertical pinch and reversal at the zoom limit remain responsive",()=>{
     rig.pointer("pointerup",1,130,30);
   }finally{rig.editor.setSource(null,48000);if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);else delete globalThis.devicePixelRatio;}
 });
+
+
+test("pan at source limit does not start playback and reverses without an overscroll dead zone",()=>{
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  const starts=[],motions=[],positions=[];
+  const rig=makeEditor([new Float32Array(96000)],0,{onStart:v=>starts.push(v),
+    onPosition:v=>positions.push(v),onScrubMotion:(speed,phase,frame)=>motions.push({speed,phase,frame})});
+  try{
+    rig.pointer("pointerdown",1,90,40);
+    rig.pointer("pointermove",1,200,40);rig.pointer("pointermove",1,250,40);
+    assert.deepEqual(starts,[]);assert.deepEqual(positions,[]);
+    assert.ok(motions.every(m=>m.phase==="hold"));
+    rig.pointer("pointermove",1,240,40);
+    assert.ok(positions.at(-1)>0,"reverse responds from the current clamped position");
+    assert.equal(starts.length,1);
+    rig.pointer("pointerup",1,240,40);
+    assert.equal(motions.at(-1).phase,"release");
+  }finally{rig.editor.setSource(null,48000);if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);else delete globalThis.devicePixelRatio;}
+});

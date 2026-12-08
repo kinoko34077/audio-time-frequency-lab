@@ -1274,7 +1274,7 @@ export function createPlayerWaveEditor({
       const frame=center();
       if(!active){active=true;onScrubState(true);}
       onScrubMotion(0,"hold",frame);
-      gesture={type:"pan",id:firstId,x:p.x,frame,moved:false,lastSeekFrame:frame,
+      gesture={type:"pan",id:firstId,x:p.x,lastX:p.x,framePosition:frame,frame,moved:false,lastSeekFrame:frame,
         lastMoveTime:performance.now(),lastMovedAt:-Infinity,velocity:0,idleTimer:null,
         suppressTap:true,fromPinch:true};
       wrap.dataset.interaction="pan";
@@ -1295,7 +1295,7 @@ export function createPlayerWaveEditor({
     }
     const c=center(),hit=markerHit(e),target=hit?.edge||"pan";
     if(hit)onScrubMotion(0,"cancel");
-    gesture={type:target,id:e.pointerId,x,frame:c,moved:false,grabOffset:hit?.offset||0,
+    gesture={type:target,id:e.pointerId,x,lastX:x,framePosition:c,frame:c,moved:false,grabOffset:hit?.offset||0,
       lastSeekFrame:c,lastMoveTime:performance.now(),lastMovedAt:-Infinity,
       velocity:0,idleTimer:null};
     wrap.dataset.interaction=target;
@@ -1334,7 +1334,21 @@ export function createPlayerWaveEditor({
       if(!active){
         active=true;onScrubState(true);onScrubMotion(0,"hold",center());
       }
-      const next=clamp(Math.round(gesture.frame-delta*spanFrames/canvas.clientWidth),0,frames-1);
+      const x=pos(e);
+      gesture.framePosition=clamp(gesture.framePosition-
+        (x-gesture.lastX)*spanFrames/Math.max(1,canvas.clientWidth),0,frames-1);
+      gesture.lastX=x;
+      const next=Math.round(gesture.framePosition);
+      if(next===gesture.lastSeekFrame){
+        // No source movement at a limit or sub-sample displacement: never
+        // start an audition or leave a previous moving speed in effect.
+        if(gesture.velocity!==0){
+          clearTimeout(gesture.idleTimer);
+          gesture.velocity=0;gesture.lastMoveTime=performance.now();
+          onScrubMotion(0,"hold",next);
+        }
+        e.preventDefault();return;
+      }
       if(!gesture.auditionStarted){
         gesture.auditionStarted=true;
         onStart(next/rate);
