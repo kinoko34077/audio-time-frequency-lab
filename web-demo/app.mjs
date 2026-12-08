@@ -6,6 +6,7 @@ import {createProgressiveAudioSource} from "./progressive-audio-source.mjs";
 import {buildWaveformOverview,drawOverviewPeaks,overviewNeedsResample} from "./waveform-range-peaks.mjs";
 import {returnToPlaySpeed,scrubSpeed,releaseScrubSpeed,scaleScrubInertia,scrubReturnDuration} from "./scrub-kinetics.mjs";
 import {createPlayerWaveEditor} from "./player-wave-editor.mjs";
+import {getWaveformAppearance} from "./waveform-appearance.mjs";
 import {createDigitWheelPicker} from "./vendor/frequency-warp-ui/digit-wheel-picker.mjs";
 import {attachParameterContextMenu} from "./vendor/frequency-warp-ui/parameter-context-menu.mjs";
 import {mountRangeStepButtons,incrementCanonical} from "./range-stepper.mjs";
@@ -1415,6 +1416,16 @@ function updateEngineInfo(){
     " ｜AudioWorklet量子 128 samples（固定）";
 }
 
+function syncWaveformAppearance(){
+  const palette=getWaveformAppearance(),style=document.documentElement.style;
+  style.setProperty("--atf-wave-background",palette.background);
+  style.setProperty("--atf-overview-background",palette.overviewBackground);
+  style.setProperty("--atf-wave-label",palette.label);
+}
+syncWaveformAppearance();
+window.addEventListener("atf:waveform-appearance",()=>{
+  syncWaveformAppearance();drawAudio();detailWaveEditor?.refresh(true);
+});
 function drawAudio(){
   if(document.hidden)return;
   drawOverviewPeaks($("#wave"),state.overviewPeaks,{source:state.source,

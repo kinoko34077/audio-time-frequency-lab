@@ -1,7 +1,8 @@
 const yieldToBrowser=()=>new Promise(resolve=>setTimeout(resolve,0));
 const MAX_OVERVIEW_BINS=2048;
 const OVERVIEW_PEAK_FORMAT="per-channel-v1";
-export const WAVEFORM_CHANNEL_COLORS=Object.freeze(["#75d9c5","#8fb8ff"]);
+import {DEFAULT_WAVEFORM_APPEARANCE,getWaveformAppearance,waveformChannelColor} from "./waveform-appearance.mjs";
+export const WAVEFORM_CHANNEL_COLORS=Object.freeze([DEFAULT_WAVEFORM_APPEARANCE.left,DEFAULT_WAVEFORM_APPEARANCE.right]);
 
 // Source-coordinate grid, independent of viewport size or device pixel ratio.
 export function overviewBinCount(sourceFrames){
@@ -100,7 +101,7 @@ export async function readOverviewPeak(source,bin,bins,options){
 
 // Shared presentation of unavailable data. A bottom band is not a
 // zero-amplitude waveform; caller supplies its existing source geometry.
-export function drawWaveformUnavailableBand(ctx,left,right,height,ratio,color="#b6a783"){
+export function drawWaveformUnavailableBand(ctx,left,right,height,ratio,color=getWaveformAppearance().unavailable){
   if(!(right>left))return;
   ctx.fillStyle=color;
   const band=Math.min(height,Math.max(1,3*ratio));
@@ -109,7 +110,7 @@ export function drawWaveformUnavailableBand(ctx,left,right,height,ratio,color="#
 
 // Canvas geometry is presentation-only; peak bins stay in source coordinates.
 export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(globalThis.devicePixelRatio||1,2),
-  cssHeight=120,minWidth=240,signalColor="#4ed2b2",emptyColor="#33595f",
+  cssHeight=120,minWidth=240,signalColor=getWaveformAppearance().overviewSignal,emptyColor=getWaveformAppearance().zeroGrid,
   distinguishUnavailable=false,channelView="aggregate"}={}){
   const width=Math.max(minWidth,Math.round(canvas.getBoundingClientRect().width*ratio));
   const height=Math.max(1,Math.round(cssHeight*ratio));
@@ -179,7 +180,7 @@ export function drawOverviewPeaks(canvas,summary,{source=null,ratio=Math.min(glo
   }
   for(let channel=0;channel<selected.length;channel++){
     ctx.strokeStyle=channelView==="aggregate"?signalColor:
-      WAVEFORM_CHANNEL_COLORS[selected[channel]];
+      waveformChannelColor(selected[channel]);
     ctx.lineWidth=ratio;ctx.beginPath();
     for(let x=0;x<canvas.width;x++){
       const index=x*stride+channel,low=lows[index],high=highs[index];

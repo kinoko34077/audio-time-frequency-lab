@@ -139,42 +139,7 @@
           </div>
           <div class="wave-wrap"><div class="wave-overview-plane"><canvas id="wave" role="slider" tabindex="0" aria-label="全体波形の再生位置。矢印で2秒移動、Home/Endで両端、EnterまたはSpaceで位置・区間・目印を編集" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas><div id="wave-overview-selection" class="wave-overview-selection" aria-hidden="true"></div><div id="wave-overview-viewport" class="wave-overview-viewport" aria-hidden="true" hidden></div><div id="playhead" class="playhead"></div></div><div class="overview-time-bounds"><span id="overview-start" aria-label="音源開始時刻">0:00.0</span><span id="duration" aria-label="音源終了時刻">0:00.0</span></div></div>
         </section>
-<section id="source-precision" aria-labelledby="precision-title" hidden>
-  <form id="precision-form" novalidate>
-    <div class="settings-head"><h2 id="precision-title">位置・区間・目印</h2></div>
-    <div class="settings-body">
-      <label for="precision-target">操作対象</label>
-      <select id="precision-target">
-        <option value="seek">再生位置</option><option value="a">A（開始）</option>
-        <option value="b">B（終了）</option><option value="shift">区間全体（長さを維持）</option>
-        <option value="marker">目印</option>
-      </select>
-      <div id="precision-markers" hidden>
-        <label for="precision-marker-select">編集する目印</label>
-        <select id="precision-marker-select"></select>
-        <div class="precision-marker-actions">
-          <button type="button" id="precision-marker-prev">前の目印へ</button>
-          <button type="button" id="precision-marker-next">次の目印へ</button>
-          <button type="button" id="precision-marker-jump">選択位置へ</button>
-          <button type="button" id="precision-marker-remove">選択を削除</button>
-          <button type="button" id="precision-marker-loop">前後の目印をA/Bに</button>
-          <button type="button" id="precision-marker-undo">目印編集を元に戻す</button>
-          <button type="button" id="precision-marker-clear">全目印を削除</button>
-        </div>
-      </div>
-      <label for="precision-time">時刻（分:秒 または 秒）</label>
-      <input id="precision-time" type="text" inputmode="decimal" autocomplete="off">
-      <label for="precision-sample">サンプル番号</label>
-      <div class="precision-step">
-        <button type="button" id="precision-minus" aria-label="1サンプル戻す">−1</button>
-        <input id="precision-sample" type="number" inputmode="numeric" step="1">
-        <button type="button" id="precision-plus" aria-label="1サンプル進める">+1</button>
-      </div>
-      <p id="precision-info" class="setting-help" role="status"></p>
-    </div>
-    <div class="settings-foot"><button type="button" id="precision-cancel">取消</button><button type="submit" id="precision-apply" class="primary">適用</button></div>
-  </form>
-</section>
+
         <div id="player-actions-slot"><div id="shared-transport">
           <div class="actions">
             <button type="button" id="seek-backward" class="transport-skip" aria-label="指定速度の4倍で巻き戻す（長押し、上限8倍）" title="押している間、指定速度の4倍で巻き戻す（上限8倍）" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5v14L2 12l9-7Zm11 0v14l-9-7 9-7Z"/></svg></button>
@@ -421,6 +386,42 @@
   <button type="button" id="runtime-hud-restore" hidden aria-label="音声処理状態を再表示">状態 <span id="runtime-hud-brief">停止中</span></button>
 </aside>
 
+<section id="source-precision" role="dialog" aria-modal="false" aria-labelledby="precision-title" hidden>
+  <form id="precision-form" novalidate>
+    <div class="settings-head"><h2 id="precision-title">位置・区間・目印</h2></div>
+    <div class="settings-body">
+      <label for="precision-target">操作対象</label>
+      <select id="precision-target">
+        <option value="seek">再生位置</option><option value="a">A（開始）</option>
+        <option value="b">B（終了）</option><option value="shift">区間全体（長さを維持）</option>
+        <option value="marker">目印</option>
+      </select>
+      <div id="precision-markers" hidden>
+        <label for="precision-marker-select">編集する目印</label>
+        <select id="precision-marker-select"></select>
+        <div class="precision-marker-actions">
+          <button type="button" id="precision-marker-prev">前の目印へ</button>
+          <button type="button" id="precision-marker-next">次の目印へ</button>
+          <button type="button" id="precision-marker-jump">選択位置へ</button>
+          <button type="button" id="precision-marker-remove">選択を削除</button>
+          <button type="button" id="precision-marker-loop">前後の目印をA/Bに</button>
+          <button type="button" id="precision-marker-undo">目印編集を元に戻す</button>
+          <button type="button" id="precision-marker-clear">全目印を削除</button>
+        </div>
+      </div>
+      <label for="precision-time">時刻（分:秒 または 秒）</label>
+      <input id="precision-time" type="text" inputmode="decimal" autocomplete="off">
+      <label for="precision-sample">サンプル番号</label>
+      <div class="precision-step">
+        <button type="button" id="precision-minus" aria-label="1サンプル戻す">−1</button>
+        <input id="precision-sample" type="number" inputmode="numeric" step="1">
+        <button type="button" id="precision-plus" aria-label="1サンプル進める">+1</button>
+      </div>
+      <p id="precision-info" class="setting-help" role="status"></p>
+    </div>
+    <div class="settings-foot"><button type="button" id="precision-cancel">取消</button><button type="submit" id="precision-apply" class="primary">適用</button></div>
+  </form>
+</section>
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <div class="settings-head"><div><h2 id="settings-title">処理設定</h2></div><button id="settings-close" type="button" aria-label="設定を閉じる">×</button></div>
   <div id="model-settings-host"></div>
@@ -469,10 +470,10 @@
       <details class="help-inline"><summary>ⓘ 説明</summary><p class="setting-help">FFT窓：大きいほど周波数を細かく調べますが、遅延が増えます。重ね合わせ：8×は分析回数が増え、処理が重くなります。変更すると処理状態を作り直します。</p></details>
     </fieldset>
     <fieldset><legend>数値表示</legend><label for="decimal-digits">小数点以下の表示桁数</label><select id="decimal-digits"><option value="2">2桁</option><option value="3" selected>3桁</option></select><p class="setting-help">数値欄・倍音表の見た目を切り替えます。どちらでも直接入力した小数第3位まで音に反映されます。整数設定は整数のままです。</p></fieldset>
-    <fieldset><legend>開発者向け</legend>
-      <label class="setting-checkbox" for="debug-mode"><input id="debug-mode" type="checkbox">デバッグモード（レイアウト編集）</label>
+    <fieldset id="debug-settings"><legend>開発者向け</legend>
+      <label id="debug-mode-label" class="setting-checkbox" for="debug-mode"><input id="debug-mode" type="checkbox">デバッグモード</label>
       <p id="debug-mode-feedback" class="setting-help" role="alert" hidden></p>
-      <p class="setting-help">ページの要素を選択し、配置・寸法を変更できます。インスペクターは最小化・ドラッグ移動可能です。長押しまたは右クリックで要素メニューを表示します。音声操作を行う際は「動作確認」に切り替えてください。変更はこのブラウザ内のみ保存します。</p>
+      <p class="setting-help">波形の色・透明度を調整できます。フロートウィンドウは移動・最小化できます。波形配色はこのブラウザ内に保存され、デバッグをオフにしても保持されます。レイアウト編集は必要なときだけ開いてください。</p>
     </fieldset>
     <fieldset><legend>操作</legend><button id="settings-reset" type="button" class="reset-button">エフェクトの設定を初期値に戻す</button>
       <details class="help-inline"><summary>ⓘ 説明</summary><p class="setting-help">音声ファイルと再生位置はそのまま。研究用試作品のため一部の変更で短い音切れが生じます。</p></details>

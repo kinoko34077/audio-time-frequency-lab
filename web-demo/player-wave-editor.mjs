@@ -6,7 +6,8 @@
 import {scrubSpeed,releaseScrubSpeed} from "./scrub-kinetics.mjs";
 import {bindPressRepeat} from "./press-repeat.mjs";
 import {formatSourceTime} from "./player-display-clock.mjs";
-import {drawWaveformUnavailableBand,WAVEFORM_CHANNEL_COLORS} from "./waveform-range-peaks.mjs";
+import {drawWaveformUnavailableBand} from "./waveform-range-peaks.mjs";
+import {getWaveformAppearance,waveformChannelColor} from "./waveform-appearance.mjs";
 import {keyboardSourceFrame} from "./source-timeline.mjs";
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const DETAIL_READ_FRAMES=32_768;
@@ -782,7 +783,7 @@ export function createPlayerWaveEditor({
         for(const channel of selected){
           const pair=display?.peaks?.[channel]??peak.peaks[channel];
           if(!pair)continue;
-          context.fillStyle=WAVEFORM_CHANNEL_COLORS[channel]??WAVEFORM_CHANNEL_COLORS[0];
+          context.fillStyle=waveformChannelColor(channel);
           const top=amplitudeY(pair[1],height);
           const bottom=amplitudeY(pair[0],height);
           context.fillRect(x,top,1,Math.max(ratio,bottom-top));
@@ -792,7 +793,7 @@ export function createPlayerWaveEditor({
     const dots=width/spanFrames>=4*ratio;
     const radius=Math.max(1,1.5*ratio);
     for(const channel of selected){
-      const color=WAVEFORM_CHANNEL_COLORS[channel]??WAVEFORM_CHANNEL_COLORS[0];
+      const color=waveformChannelColor(channel);
       context.strokeStyle=color;context.lineWidth=Math.max(1,ratio);
       context.beginPath();let connected=false;
       for(const row of rows){
@@ -862,7 +863,7 @@ export function createPlayerWaveEditor({
     closeMissing(drawTo);
     for(let channel=0;channel<selected.length;channel++){
       const index=selected[channel];
-      context.strokeStyle=index===1?WAVEFORM_CHANNEL_COLORS[1]:WAVEFORM_CHANNEL_COLORS[0];
+      context.strokeStyle=waveformChannelColor(index);
       context.lineWidth=Math.max(1,ratio);context.beginPath();
       for(const column of columns){
         const peak=column.display[channel];if(!peak)continue;
@@ -996,17 +997,18 @@ export function createPlayerWaveEditor({
         renderedPreviewAllowed!==allowPreview||(force&&!spanChanged);
       const signalUpdated=updateSignalBuffer(buffers,c,width,height,ratio,
         signalBaseChanged,positionChanged);
+      const palette=getWaveformAppearance();
       context.clearRect(0,0,width,height);
-      context.fillStyle="#0a1e27";context.fillRect(0,0,width,height);
+      context.fillStyle=palette.background;context.fillRect(0,0,width,height);
       const sourceLeft=clamp(boundsToX(0,c,width),0,width);
       const sourceRight=clamp(boundsToX(frames,c,width),0,width);
-      context.fillStyle="#07151c";
+      context.fillStyle=palette.outside;
       if(sourceLeft>0)context.fillRect(0,0,sourceLeft,height);
       if(sourceRight<width)context.fillRect(sourceRight,0,width-sourceRight,height);
       const {a,b,enabled}=onAB();
       const xa=clamp(boundsToX(a,c,width),0,width);
       const xb=clamp(boundsToX(b,c,width),0,width);
-      context.fillStyle=enabled?"#447d6b38":"#8b9e9c18";
+      context.fillStyle=enabled?palette.selection:palette.selectionInactive;
       context.fillRect(xa,0,Math.max(0,xb-xa),height);
       // Use the same source-anchored time ticks as the DOM ruler, not a second grid.
       const capacity=Math.max(2,Math.min(rulerTicks.length||5,Math.floor(w/76)+1));
@@ -1015,7 +1017,7 @@ export function createPlayerWaveEditor({
       // Subdivide the same source grid only when the screen has room.
       const divisions=[5,2].find(n=>majorStep%n===0&&majorStep/n*w/spanFrames>=18)??1;
       const minorStep=majorStep/divisions;
-      context.strokeStyle="#33595f40";context.lineWidth=ratio;
+      context.strokeStyle=palette.minorGrid;context.lineWidth=ratio;
       context.setLineDash([ratio,3*ratio]);context.beginPath();
       if(divisions>1){
         const first=Math.ceil(visibleStart/minorStep)*minorStep;
@@ -1026,7 +1028,7 @@ export function createPlayerWaveEditor({
         }
       }
       context.stroke();context.setLineDash([]);
-      context.strokeStyle="#33595f99";context.lineWidth=ratio;
+      context.strokeStyle=palette.majorGrid;context.lineWidth=ratio;
       context.beginPath();
       for(const tick of ticks){
         const x=boundsToX(tick.frame,c,width);
@@ -1037,7 +1039,7 @@ export function createPlayerWaveEditor({
       // Keep the linear PCM axis and mirror its guides about zero amplitude.
       // Omit crowded guides rather than move their true amplitude positions.
       const dbGuides=[];let previousY=Infinity;
-      context.strokeStyle="#33595f66";context.beginPath();
+      context.strokeStyle=palette.majorGrid;context.beginPath();
       for(const db of [0,-6,-12,-18,-24]){
         const magnitude=10**(db/20),y=amplitudeY(-magnitude,height);
         if(previousY-y<11.5*ratio||y-height/2<9*ratio)continue;
@@ -1051,7 +1053,7 @@ export function createPlayerWaveEditor({
       // Between labeled levels, show only well-separated 3 dB references.
       // Skip candidates near any main line, the zero axis, or another minor line.
       const minorYs=[];
-      context.strokeStyle="#33595f40";context.setLineDash([ratio,3*ratio]);context.beginPath();
+      context.strokeStyle=palette.minorGrid;context.setLineDash([ratio,3*ratio]);context.beginPath();
       for(let db=-3;db>=-27;db-=3){
         const magnitude=10**(db/20),y=amplitudeY(-magnitude,height);
         if(y-height/2<9*ratio||dbGuides.some(g=>Math.abs(g.y-y)<9*ratio)||
@@ -1063,7 +1065,7 @@ export function createPlayerWaveEditor({
         }
       }
       context.stroke();context.setLineDash([]);
-      context.strokeStyle="#33595f";
+      context.strokeStyle=palette.zeroGrid;
       context.beginPath();context.moveTo(sourceLeft,height/2);context.lineTo(sourceRight,height/2);context.stroke();
       if(signalUpdated)context.drawImage(signalCanvas,0,0);
       else drawSignal(context,width,height,c,ratio);
@@ -1071,7 +1073,7 @@ export function createPlayerWaveEditor({
       // to avoid the time ruler, stereo legend, zoom buttons and A/B badges.
       context.save();context.font=`${10*ratio}px ui-monospace, monospace`;
       context.textBaseline="middle";context.textAlign="left";
-      context.fillStyle="#ffffff";
+      context.fillStyle=palette.label;
       let unitShown=false;
       for(const {db,y} of dbGuides){
         // Preserve the existing bottom-left unavailable notice.
@@ -1087,7 +1089,7 @@ export function createPlayerWaveEditor({
         context.strokeStyle=color;context.lineWidth=2*ratio;
         context.beginPath();context.moveTo(x,0);context.lineTo(x,height);context.stroke();
       }
-      context.strokeStyle="#c69cffb0";context.lineWidth=ratio;
+      context.strokeStyle=palette.marker;context.lineWidth=ratio;
       context.setLineDash([3*ratio,3*ratio]);
       for(const frame of getMarkers()){
         const x=boundsToX(frame,c,width);

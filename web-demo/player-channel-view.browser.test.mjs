@@ -150,6 +150,38 @@ test("real page preserves stereo identity through mouse, keyboard and fade inter
       }
     };
     await waitForColors("LR");
+    // Normal settings expose the same existing inspector; changes affect
+    // both waveforms immediately without changing the playhead or LR mode.
+    await page.click("#settings-open");
+    assert.equal(await page.$eval("#debug-mode",el=>el.getClientRects().length>0),true);
+    await page.click("#debug-mode");
+    await page.waitForFunction(()=>document.querySelector("#fw-layout-inspector")?.shadowRoot?.querySelector('[data-wave-color="left"]'));
+    await page.click("#settings-close");
+    const colorFrame=await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow"));
+    await page.evaluate(()=>{
+      const root=document.querySelector("#fw-layout-inspector").shadowRoot;
+      const input=root.querySelector('[data-wave-color="left"]');
+      input.value="#ff00ff";input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    await page.waitForFunction(()=>{
+      return ["#wave","#wave-detail"].every(id=>{
+        const canvas=document.querySelector(id),data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+        for(let i=0;i<data.length;i+=4)if(data[i]>150&&data[i+1]<90&&data[i+2]>150&&data[i+3]>50)return true;
+        return false;
+      });
+    });
+    assert.equal(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")),colorFrame);
+    assert.equal(await page.$eval("#wave-channel-toggle",el=>el.textContent),"LR");
+    await page.evaluate(()=>document.querySelector("#fw-layout-inspector").shadowRoot.querySelector('[data-wave-alpha="left"]').value="128");
+    await page.evaluate(()=>{
+      const el=document.querySelector("#fw-layout-inspector").shadowRoot.querySelector('[data-wave-alpha="left"]');
+      el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("audio-lab:waveform-appearance:v1")).left),"#ff00ff80");
+    await page.evaluate(()=>document.querySelector("#fw-layout-inspector").shadowRoot.querySelector("#wave-appearance-reset").click());
+    await page.click("#settings-open");await page.click("#debug-mode");await page.click("#settings-close");
+    await page.waitForFunction(()=>document.querySelector("#fw-layout-inspector").hidden);
+    await waitForColors("LR");
     const geometry=await page.evaluate(()=>{
       const wrap=document.querySelector(".wave-detail-wrap").getBoundingClientRect();
       const button=document.querySelector("#wave-channel-toggle").getBoundingClientRect();

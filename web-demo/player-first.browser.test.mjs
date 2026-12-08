@@ -1377,9 +1377,17 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
     await page.focus("#elapsed-edit");
     await page.keyboard.press("Escape");
     assert.equal(await page.$eval("#elapsed-edit",el=>el.hidden),true);
+    const playerBefore=await page.$eval("#wave-detail",el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height,el.width,el.height];});
     await page.click("#position-options");
     await page.waitForSelector("#source-precision[open]");
     assert.equal(await page.$eval("#source-precision",el=>el.matches(":modal")),false);
+    assert.deepEqual(await page.$eval("#wave-detail",el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height,el.width,el.height];}),playerBefore,
+      "floating precision editor never alters waveform geometry");
+    assert.equal(await page.$eval("#source-precision",el=>{
+      const r=el.getBoundingClientRect();
+      return getComputedStyle(el).position==="fixed"&&el.parentElement===document.body&&
+        r.width<=310.1&&r.left>=0&&r.right<=innerWidth+.1&&r.bottom<=innerHeight+.1;
+    }),true,"precision editor fits the viewport outside normal layout");
     assert.equal(await page.$eval("#play-main",el=>{el.scrollIntoView({block:"nearest"});const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true,"inline editor must not make playback inert");
     const beforePrecision=await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow"));
     const typePrecision=async(selector,value)=>page.$eval(selector,(el,value)=>{
@@ -1523,7 +1531,7 @@ test("U7 touch tap seeks without autoplay; deliberate drag auditions PCM, paused
       await page.waitForSelector("#source-precision[open]");
       assert.equal(await page.$eval("#source-precision",el=>
         el.tagName==="SECTION"&&el.getAttribute("aria-modal")!=="true"),true,
-        "position editing remains an inline nonmodal section");
+        "position editing remains a nonmodal floating section");
       await page.keyboard.press("Escape");
       await page.waitForSelector("#source-precision[open]",{hidden:true});
       await page.focus(target);await page.keyboard.press("Space");

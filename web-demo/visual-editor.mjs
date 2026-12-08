@@ -1,5 +1,6 @@
 import {STORAGE_KEY,sanitizeRule,normalizeChanges,cssForChanges,moveSibling} from './visual-editor-core.mjs';
 import {initEditorInteractions} from './visual-editor-interactions.mjs';
+import {WAVEFORM_APPEARANCE_FIELDS,DEFAULT_WAVEFORM_APPEARANCE,getWaveformAppearance,setWaveformAppearance} from './waveform-appearance.mjs';
 /** Only loaded with ?layout_editor=1. Changes remain on this browser until exported. */
 { // Dynamically imported only when the user has opted into editing.
   const host=document.createElement('aside');host.id='fw-layout-inspector';document.body.append(host);
@@ -32,6 +33,49 @@ import {initEditorInteractions} from './visual-editor-interactions.mjs';
    '<div class="actions"><button data-action="up">前へ</button><button data-action="down">後へ</button><button data-action="clear">選択要素を戻す</button></div>'+
    '<div class="foot"><button data-action="copy">CSSコピー</button><button data-action="download">CSS保存</button><button data-action="reset">全消去</button></div>'+
    '<div class="hint">実ページのDOMを編集します。変更はこのブラウザだけに保存され、GitHubへ自動送信しません。ドラッグ中や再生中は「動作確認」を使用してください。</div><div class="status" id="status" role="status"></div></div>';
+  const panel=shadow.querySelector('.panel'),head=shadow.querySelector('.head');
+  const layoutOptIn=()=>new URL(location.href).searchParams.get('layout_editor')==='1';
+  const layout=document.createElement('details');
+  layout.open=layoutOptIn();
+  const layoutSummary=document.createElement('summary');layoutSummary.textContent='レイアウト編集';
+  layout.append(layoutSummary);
+  for(const child of [...panel.children])if(child!==head)layout.append(child);
+  const appearance=document.createElement('details');appearance.open=!layoutOptIn();
+  appearance.innerHTML='<summary>波形表示調整</summary><p style="font-size:11px;margin:0 0 7px;color:#b7cfcd">配色はブラウザ内に保存され、デバッグをオフにしても保持されます。</p><div class="wave-appearance-grid"></div><button type="button" id="wave-appearance-reset">波形配色を初期値に戻す</button>';
+  const grid=appearance.querySelector('.wave-appearance-grid');
+  const controls=[];
+  for(const [key,label] of WAVEFORM_APPEARANCE_FIELDS){
+    const row=document.createElement('div');row.className='wave-appearance-row';
+    const name=document.createElement('span');name.textContent=label;
+    const color=document.createElement('input');color.type='color';color.setAttribute('aria-label',label+'の色');color.dataset.waveColor=key;
+    const alpha=document.createElement('input');alpha.type='range';alpha.min='0';alpha.max='255';alpha.step='1';alpha.setAttribute('aria-label',label+'の不透明度');alpha.dataset.waveAlpha=key;
+    const output=document.createElement('output');
+    const sync=()=>{
+      const value=getWaveformAppearance()[key];
+      color.value=value.slice(0,7);alpha.value=String(value.length===9?parseInt(value.slice(7),16):255);
+      output.textContent=Math.round(Number(alpha.value)*100/255)+'%';
+    };
+    const update=persist=>{
+      const a=Number(alpha.value),value=color.value+(a===255?'':a.toString(16).padStart(2,'0'));
+      setWaveformAppearance({...getWaveformAppearance(),[key]:value},{persist});
+      output.textContent=Math.round(a*100/255)+'%';
+    };
+    for(const input of [color,alpha]){
+      input.addEventListener('input',()=>update(false));
+      input.addEventListener('change',()=>update(true));
+    }
+    controls.push(sync);sync();row.append(name,color,alpha,output);grid.append(row);
+  }
+  appearance.querySelector('#wave-appearance-reset').addEventListener('click',()=>{
+    setWaveformAppearance(DEFAULT_WAVEFORM_APPEARANCE);controls.forEach(sync=>sync());
+  });
+  const appearanceStyle=document.createElement('style');
+  appearanceStyle.textContent='details>summary{cursor:pointer;font-weight:700;color:#81f0ca}details[open]>summary{margin-bottom:7px}'+
+    '.wave-appearance-grid{display:grid;gap:5px;margin-bottom:8px}.wave-appearance-row{display:grid;grid-template-columns:minmax(0,1fr) 35px 65px 34px;gap:5px;align-items:center;font-size:11px}'+
+    '.wave-appearance-row input{padding:0;height:24px;width:100%;accent-color:#71ddb8}.wave-appearance-row output{text-align:right;font-variant-numeric:tabular-nums}'+
+    'details>div:not(.wave-appearance-grid){margin-bottom:6px}';
+  shadow.append(appearanceStyle);panel.append(appearance,layout);
+  head.querySelector('strong').textContent='デバッグ表示調整';
   const ui=id=>shadow.getElementById(id);
   const status=m=>{ui('status').textContent=m;};
   function selector(el){
@@ -169,9 +213,9 @@ import {initEditorInteractions} from './visual-editor-interactions.mjs';
       if(selected)selected.removeAttribute('data-fw-edit-selected');
       if(hovered)hovered.removeAttribute('data-fw-edit-hover');
       selected=null;hovered=null;
-    }else pick(true);
+    }else pick(layoutOptIn());
   });
-  save();refresh();status('要素をクリックして編集できます。');
+  save();refresh();pick(layoutOptIn());
   // A stale initial import may finish after OFF; do not expose or apply edits.
   if(!document.getElementById('debug-mode')?.checked){
     host.hidden=true;style.textContent='';pick(false);
