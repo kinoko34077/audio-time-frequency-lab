@@ -1760,10 +1760,10 @@ body.model-lab .inline-number input[type=number][readonly]:focus-visible{outline
 #granular-rate-link:disabled{opacity:.4}
 
 /* Normal settings expose the existing opt-in inspector, not a second editor. */
-#model-settings-host #debug-settings{border:0;border-top:1px solid #2e4b4f;margin:0 14px 10px;padding:6px 0 0;min-width:0}
-#model-settings-host #debug-settings legend{font-size:11px;color:#b7cfcd}
-#model-settings-host #debug-settings .setting-checkbox{font-size:12px;display:flex;align-items:center;gap:6px;margin:0}
-#model-settings-host #debug-settings .setting-help{margin:3px 0;font-size:10px;line-height:1.35}
+#settings-dialog .settings-head #debug-mode-label{font-size:12px;display:flex;align-items:center;gap:5px;margin:0;white-space:nowrap;color:#b7cfcd;min-width:0}
+#settings-dialog .settings-head #debug-mode{width:16px;height:16px;min-width:16px;margin:0;accent-color:#71ddb8}
+#model-settings-host>#debug-mode-feedback:not([hidden]){margin:0;padding:4px 14px 8px;font-size:11px}
+#debug-mode-feedback[hidden]{display:none!important}
 .wave-detail-wrap{background:var(--atf-wave-background,#0a1e27)}
 .wave-editor .wave-wrap{background:var(--atf-overview-background,#0a1c20)}
 .wave-detail-ruler{color:var(--atf-wave-label,#ffffff)}

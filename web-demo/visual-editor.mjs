@@ -41,7 +41,7 @@ import {WAVEFORM_APPEARANCE_FIELDS,DEFAULT_WAVEFORM_APPEARANCE,getWaveformAppear
   layout.append(layoutSummary);
   for(const child of [...panel.children])if(child!==head)layout.append(child);
   const appearance=document.createElement('details');appearance.open=!layoutOptIn();
-  appearance.innerHTML='<summary>波形表示調整</summary><div class="wave-appearance-grid"></div><button type="button" id="wave-appearance-reset">波形配色を初期値に戻す</button>';
+  appearance.innerHTML='<summary>波形表示調整</summary><p style="font-size:11px;margin:0 0 7px;color:#b7cfcd">配色はブラウザ内に保存され、デバッグをオフにしても保持されます。</p><div class="wave-appearance-grid"></div><button type="button" id="wave-appearance-reset">波形配色を初期値に戻す</button>';
   const grid=appearance.querySelector('.wave-appearance-grid');
   const controls=[];
   for(const [key,label] of WAVEFORM_APPEARANCE_FIELDS){

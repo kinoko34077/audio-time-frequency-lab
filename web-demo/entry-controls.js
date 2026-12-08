@@ -11,7 +11,8 @@
   const opener=$("#settings-open");
   if(document.body.dataset.legacyTools!=="1"){
     $("#model-settings-host").appendChild($("#audio-lab"));
-    $("#model-settings-host").appendChild($("#debug-settings"));
+    dialog.querySelector(".settings-head").insertBefore($("#debug-mode-label"),$("#settings-close"));
+    $("#model-settings-host").appendChild($("#debug-mode-feedback"));
     for(const id of ["stop","play-dry","play-wet"]){
       const control=$("#"+id);
       control.hidden=true;
