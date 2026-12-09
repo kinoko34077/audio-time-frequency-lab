@@ -6,7 +6,7 @@
     "branch": "main",
     "workflow_id": 388136221,
     "workflow_path": ".github/workflows/pages.yml",
-    "workflow_blob_sha": "687fff04eb9d08f4082b1372f19d86da6ac4e152",
+    "workflow_blob_sha": "280439090e117dd7f749e6ff6335783e4110667e",
     "job_name": "Real browser, Rust/WASM and model regression",
     "checkout_prefix": "Checkout verification candidate ",
     "upload_prefix": "Upload tested inherited realtime site ",
