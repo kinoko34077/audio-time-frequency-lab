@@ -155,11 +155,11 @@ test("overview keeps stereo channel peaks separate and refuses aggregate data as
   drawOverviewPeaks(canvas,peaks,{ratio:1,cssHeight:8,minWidth:1,source,channelView:"LR"});
   assert.deepEqual(strokes,[
     {color:"#75d9c5",x:0,y1:3,x2:0,y2:5},
-    {color:"#8fb8ff",x:0,y1:1,x2:0,y2:7}
+    {color:"#ffb8fa",x:0,y1:1,x2:0,y2:7}
   ]);
   strokes.length=0;
   drawOverviewPeaks(canvas,peaks,{ratio:1,cssHeight:8,minWidth:1,source,channelView:"R"});
-  assert.deepEqual(strokes,[{color:"#8fb8ff",x:0,y1:1,x2:0,y2:7}]);
+  assert.deepEqual(strokes,[{color:"#ffb8fa",x:0,y1:1,x2:0,y2:7}]);
   strokes.length=0;
   drawOverviewPeaks(canvas,[[-.75,.75]],{ratio:1,cssHeight:8,minWidth:1,
     source:{...source,overviewPeaks:[[-.75,.75]]},channelView:"LR"});
@@ -220,7 +220,7 @@ test("overview multi-bin columns preserve partial stereo peaks, gaps and zero ac
   assert.deepEqual(bands,[[0,5,1,3],[1,5,1,3]]);
   assert.deepEqual(strokes,[
     ["#75d9c5",0,2,0,5],["#75d9c5",1,1,1,4],
-    ["#8fb8ff",0,3,0,7],["#8fb8ff",1,2,1,8]
+    ["#ffb8fa",0,3,0,7],["#ffb8fa",1,2,1,8]
   ]);
   bands.length=0;strokes.length=0;
   paint("aggregate");
@@ -231,7 +231,7 @@ test("overview multi-bin columns preserve partial stereo peaks, gaps and zero ac
   assert.deepEqual(bands,[[1,5,1,3],[2,5,1,3]]);
   assert.deepEqual(strokes,[
     ["#75d9c5",0,2,0,5],["#75d9c5",2,4,2,5],["#75d9c5",3,1,3,3],
-    ["#8fb8ff",0,3,0,7],["#8fb8ff",3,2,3,8]
+    ["#ffb8fa",0,3,0,7],["#ffb8fa",3,2,3,8]
   ]);
   assert.equal(canvas.dataset.overviewReadyBins,"3");
 });

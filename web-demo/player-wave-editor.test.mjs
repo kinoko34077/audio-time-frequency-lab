@@ -29,12 +29,12 @@ function makeDrawingContext(segments,getWidth=()=>320,previewRects=[],guides=[],
     if(key==="beginPath")return ()=>{lastPoint=null;};
     if(key==="moveTo")return (x,y)=>{lastPoint={x,y};};
     if(key==="lineTo")return (x,y)=>{
-      if(["#75d9c5","#8fb8ff"].includes(target.strokeStyle)&&lastPoint)
+      if(["#75d9c5","#ffb8fa"].includes(target.strokeStyle)&&lastPoint)
         channelSegments.push({color:target.strokeStyle,x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
       if(target.strokeStyle==="#75d9c5"&&lastPoint)
         segments.push({x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
-      if(["#33595f99","#33595f73"].includes(target.strokeStyle)&&lastPoint)
-        guides.push({x1:lastPoint.x,y1:lastPoint.y,x2:x,y2:y,minor:target.strokeStyle==="#33595f73",dash:dash.slice()});
+      if(target.strokeStyle==="#ffffff1a"&&lastPoint)
+        guides.push({x1:lastPoint.x,y1:lastPoint.y,x2:x,y2:y,minor:dash.length>0,dash:dash.slice()});
       lastPoint={x,y};
     };
     return target[key]??(()=>{});
@@ -48,7 +48,7 @@ function makeEditor(source,position=.5,callbacks={}){
   const waveSegments=[],previewRects=[],guides=[],guideLabels=[];let canvas;
   const channelSegments=[];
   const context=makeDrawingContext(waveSegments,()=>canvas.width,previewRects,guides,guideLabels,channelSegments);
-  const listeners=new Map();
+  const listeners=new Map(),pressedPointers=new Set();
   canvas={isConnected:true,clientWidth:320,clientHeight:120,width:0,height:0,
     addEventListener:(name,handler)=>listeners.set(name,handler),
     getContext:()=>context,getBoundingClientRect:()=>({left:0,width:320}),
@@ -94,7 +94,10 @@ function makeEditor(source,position=.5,callbacks={}){
     pointer(type,id,x,y=60){
       const handler=listeners.get(type);
       assert.ok(handler,"missing pointer listener "+type);
-      handler({pointerId:id,pointerType:"touch",button:0,isPrimary:true,
+      const isPrimary=type==="pointerdown"&&!pressedPointers.size;
+      if(type==="pointerdown")pressedPointers.add(id);
+      if(type==="pointerup"||type==="pointercancel")pressedPointers.delete(id);
+      handler({pointerId:id,pointerType:"touch",button:0,isPrimary,
         clientX:x,clientY:y,buttons:type==="pointerup"?0:1,
         preventDefault:noop});
     },
@@ -288,11 +291,11 @@ test("stereo channel selector keeps channel identity without rereading or moving
     assert.equal(rig.channelToggle.hidden,false);
     assert.equal(rig.editor.getChannelView(),"LR");
     assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),
-      new Set(["#75d9c5","#8fb8ff"]));
+      new Set(["#75d9c5","#ffb8fa"]));
     assert.ok(rig.channelSegments.filter(segment=>segment.color==="#75d9c5")
       .every(segment=>Math.abs(segment.y1-48)<.01&&Math.abs(segment.y2-48)<.01),
       "left samples retain their measured positive amplitude");
-    assert.ok(rig.channelSegments.filter(segment=>segment.color==="#8fb8ff")
+    assert.ok(rig.channelSegments.filter(segment=>segment.color==="#ffb8fa")
       .every(segment=>Math.abs(segment.y1-84)<.01&&Math.abs(segment.y2-84)<.01),
       "right samples retain their measured negative amplitude");
     const completedReads=reads.length;
@@ -302,7 +305,7 @@ test("stereo channel selector keeps channel identity without rereading or moving
     assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),new Set(["#75d9c5"]));
     rig.channelToggle.click();await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(rig.editor.getChannelView(),"R");
-    assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),new Set(["#8fb8ff"]));
+    assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),new Set(["#ffb8fa"]));
     rig.channelToggle.click();await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(rig.editor.getChannelView(),"LR");
     assert.deepEqual(views,["L","R","LR"]);
@@ -352,7 +355,7 @@ test("decoded stereo buffers retain separate left and right waveform traces",()=
     assert.equal(rig.channelToggle.hidden,false);
     assert.equal(rig.editor.getChannelView(),"LR");
     assert.deepEqual(new Set(rig.channelSegments.map(segment=>segment.color)),
-      new Set(["#75d9c5","#8fb8ff"]));
+      new Set(["#75d9c5","#ffb8fa"]));
   }finally{
     rig?.editor.setSource(null,48000);
     if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
@@ -1159,16 +1162,17 @@ test("time guides share source ticks and dBFS guides share the linear signal axi
     };
     checkTime(rate,sourceFrames);
     const lower=60+amplitude*48,upper=60-amplitude*48;
-    const horizontal=rig.guides.filter(g=>g.y1===g.y2&&!g.minor);
+    const horizontal=rig.guides.filter(g=>g.y1===g.y2);
+    assert.ok(horizontal.every(g=>g.minor),"all amplitude guides use dashed subordinate lines");
     const minorHorizontal=rig.guides.filter(g=>g.y1===g.y2&&g.minor);
     assert.ok(minorHorizontal.length>0);
     for(const g of minorHorizontal){
       assert.deepEqual(g.dash,[1,3]);
-      assert.ok(horizontal.every(main=>Math.abs(main.y1-g.y1)>=9));
+      assert.ok(horizontal.filter(main=>main!==g).every(main=>Math.abs(main.y1-g.y1)>=9-.0001));
       assert.ok(Math.abs(g.y1-60)>=9);
       assert.ok(minorHorizontal.some(other=>Math.abs(other.y1+g.y1-120)<.0001));
     }
-    assert.ok(rig.guideLabels.length>0&&rig.guideLabels.every(g=>g.color==="#ffffff"&&!g.outlined));
+    assert.ok(rig.guideLabels.length>0&&rig.guideLabels.every(g=>g.color==="#ffffff7d"&&!g.outlined));
     assert.ok(horizontal.some(g=>Math.abs(g.y1-lower)<.0001));
     assert.ok(horizontal.some(g=>Math.abs(g.y1-upper)<.0001));
     near(rig.guideLabels.find(g=>g.label==="−6").y,lower);
@@ -1295,10 +1299,71 @@ test("waveform appearance validates color values and preserves default palette",
   const next=normalizeWaveformAppearance({left:"#FF000080",right:"invalid",unknown:"#123456"});
   assert.equal(next.left,"#ff000080");assert.equal(next.right,DEFAULT_WAVEFORM_APPEARANCE.right);
   assert.equal(Object.hasOwn(next,"unknown"),false);
-  assert.equal(next.minorGrid,"#33595f73");
+  assert.equal(next.minorGrid,"#ffffff1a");
   try{
     setWaveformAppearance(next,{persist:false});
     assert.equal(waveformChannelColor(0),"#ff000080");
     assert.equal(getWaveformAppearance().right,DEFAULT_WAVEFORM_APPEARANCE.right);
   }finally{setWaveformAppearance(DEFAULT_WAVEFORM_APPEARANCE,{persist:false});}
+});
+
+
+test("three contacts and capture loss retain hold until the final release",()=>{
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  const states=[],motions=[],positions=[];
+  const rig=makeEditor([new Float32Array(96000)],1,{onScrubState:v=>states.push(v),
+    onScrubMotion:(speed,phase,frame)=>motions.push({speed,phase,frame}),onPosition:v=>positions.push(v)});
+  try{
+    rig.pointer("pointerdown",1,50,40);rig.pointer("pointerdown",2,250,80);
+    rig.pointer("pointerdown",3,150,60);
+    assert.equal(rig.wrap.dataset.interaction,"pinch");
+    rig.pointer("lostpointercapture",2,250,80);
+    assert.equal(rig.wrap.dataset.interaction,"pinch");
+    assert.deepEqual(states,[true]);
+    rig.pointer("pointercancel",2,250,80);
+    assert.equal(rig.wrap.dataset.interaction,"pinch");
+    rig.pointer("pointerup",3,150,60);
+    assert.equal(rig.wrap.dataset.interaction,"pan");
+    assert.deepEqual(states,[true]);
+    assert.ok(motions.every(m=>m.phase!=="release"&&m.phase!=="cancel"));
+    rig.pointer("pointermove",1,100,40);
+    assert.ok(positions.length>0);assert.equal(motions.at(-1).phase,"move");
+    rig.pointer("pointerup",1,100,40);
+    assert.deepEqual(states,[true,false]);assert.equal(motions.at(-1).phase,"release");
+  }finally{rig.editor.setSource(null,48000);if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);else delete globalThis.devicePixelRatio;}
+});
+test("vertical pinch and reversal at the zoom limit remain responsive",()=>{
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  const rig=makeEditor([new Float32Array(96000)],1);
+  try{
+    rig.pointer("pointerdown",1,160,30);rig.pointer("pointerdown",2,160,90);
+    rig.pointer("pointermove",2,160,30);
+    assert.equal(rig.editor.spanFrames,96000);
+    rig.pointer("pointermove",2,160,32);
+    assert.ok(rig.editor.spanFrames<96000);
+    rig.pointer("pointerup",2,160,32);rig.pointer("pointermove",1,130,30);
+    rig.pointer("pointerup",1,130,30);
+  }finally{rig.editor.setSource(null,48000);if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);else delete globalThis.devicePixelRatio;}
+});
+
+
+test("pan at source limit does not start playback and reverses without an overscroll dead zone",()=>{
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  const starts=[],motions=[],positions=[];
+  const rig=makeEditor([new Float32Array(96000)],0,{onStart:v=>starts.push(v),
+    onPosition:v=>positions.push(v),onScrubMotion:(speed,phase,frame)=>motions.push({speed,phase,frame})});
+  try{
+    rig.pointer("pointerdown",1,90,40);
+    rig.pointer("pointermove",1,200,40);rig.pointer("pointermove",1,250,40);
+    assert.deepEqual(starts,[]);assert.deepEqual(positions,[]);
+    assert.ok(motions.every(m=>m.phase==="hold"));
+    rig.pointer("pointermove",1,240,40);
+    assert.ok(positions.at(-1)>0,"reverse responds from the current clamped position");
+    assert.equal(starts.length,1);
+    rig.pointer("pointerup",1,240,40);
+    assert.equal(motions.at(-1).phase,"release");
+  }finally{rig.editor.setSource(null,48000);if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);else delete globalThis.devicePixelRatio;}
 });

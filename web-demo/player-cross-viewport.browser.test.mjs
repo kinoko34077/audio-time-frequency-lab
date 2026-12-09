@@ -189,7 +189,7 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             loopOrder:[...document.querySelectorAll(".player-loop-toolbar>*")]
               .filter(element=>!element.hidden)
               .map(element=>element.id),
-            footer:box(".below-workspace footer"),
+            footer:box("#main-player-panel"),
             studio:{scrollHeight:studio.scrollHeight,clientHeight:studio.clientHeight},
             stopVisible:document.querySelector("#stop").getClientRects().length>0,
             dryVisible:document.querySelector("#play-dry").getClientRects().length>0};
@@ -257,11 +257,11 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             "A/B actions must remain below speed and pitch controls: "+
               JSON.stringify({loop:geometry.loop,tune:geometry.tune}));
           assert.ok(geometry.footer.bottom<=geometry.height-4,
-            "the PWA footer must fit inside the short phone viewport: "+
+            "the PWA player must fit inside the short phone viewport: "+
               JSON.stringify({footer:geometry.footer,height:geometry.height,
                 wave:geometry.wave}));
           assert.ok(geometry.studio.scrollHeight<=geometry.studio.clientHeight+1,
-            "the short phone player must not hide its footer in internal vertical overflow: "+
+            "the short phone player must not create internal vertical overflow: "+
               JSON.stringify(geometry.studio));
         }
         assert.ok(geometry.wave.top<geometry.play.top&&
@@ -996,11 +996,22 @@ test("real recorded waveform UX across mobile, Android-size, tablet and desktop 
             id,x:Math.round(wave.x+wave.width*fraction),
             y:Math.round(wave.y+wave.height*.42)
           });
-          await touch.send("Input.dispatchTouchEvent",{type:"touchStart",
-            touchPoints:[point(.35,1),point(.65,2)]});
-          await touch.send("Input.dispatchTouchEvent",{type:"touchMove",
-            touchPoints:[point(.18,1),point(.82,2)]});
-          await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+          const first=point(.35,1),second=point(.65,2);
+          const fingerA=await page.touchscreen.touchStart(first.x,first.y);
+          const fingerB=await page.touchscreen.touchStart(second.x,second.y);
+          const aZoom=point(.18,1),bZoom=point(.82,2);
+          await fingerA.move(aZoom.x,aZoom.y);await fingerB.move(bZoom.x,bZoom.y);
+          await fingerB.end();
+          await page.waitForFunction(()=>document.querySelector(".wave-detail-wrap").dataset.interaction==="pan");
+          const beforePan=await page.$eval("#wave-detail",el=>Number(el.getAttribute("aria-valuenow")));
+          // Move toward the interior from either endpoint, so a valid
+          // clamped source coordinate cannot make the assertion ambiguous.
+          const max=await page.$eval("#wave-detail",el=>Number(el.getAttribute("aria-valuemax")));
+          const pan=point(beforePan<max/2?.05:.48,1);
+          await fingerA.move(pan.x,pan.y);
+          await page.waitForFunction(before=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))!==before,{timeout:5000},beforePan);
+          assert.equal(await page.$eval(".wave-detail-wrap",el=>el.dataset.interaction),"pan");
+          await fingerA.end();
           const zoomed=await page.$eval("#wave-zoom-label",el=>el.textContent);
           assert.notEqual(zoomed,original,
             "real two-touch pinch must change waveform zoom on Android-size window");

@@ -92,10 +92,19 @@ jobs:
         run: |
           node --test web-demo/source-pv-live-edit.browser.test.mjs
       - name: Install compressed real-song test encoder (CI only)
+        timeout-minutes: 5
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ffmpeg
-          ffmpeg -version | head -n 1
+          set -euo pipefail
+          encoder_ready() {
+            command -v ffmpeg >/dev/null &&
+              timeout 15s ffmpeg -nostdin -v error -f lavfi -i 'anullsrc=r=48000:cl=stereo' -t 0.1 -codec:a libmp3lame -b:a 192k -f mp3 -y /dev/null
+          }
+          if ! encoder_ready; then
+            sudo timeout 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+            sudo timeout 120s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends ffmpeg
+          fi
+          encoder_ready
+          ffmpeg -version
       - name: Fetch complete CC0 stereo orchestral music (test-only, not published)
         run: |
           set -euo pipefail

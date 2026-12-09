@@ -76,7 +76,7 @@ async function layoutEvidence(page,tag){
         bottom:Math.round(element.getBoundingClientRect().bottom)})),
       playerPanel:box("#main-player-panel"),waveEditor:box(".wave-editor"),
       waveOverview:box(".wave-editor .wave-wrap"),
-      below:box(".below-workspace"),footer:box("footer"),
+      below:box(".below-workspace"),footer:box("#main-player-panel"),
       waveform:box(".wave-detail-wrap"),transport:box(".actions"),
       statusRow:box(".audio-status-row"),
       speedPitch:box("#granular-optin-controls"),ab:box("#player-loop-controls"),
@@ -274,7 +274,7 @@ async function layoutEvidence(page,tag){
       redundantPlayerLabelsAbsent:(()=>{
         const visible=selector=>[...document.querySelectorAll(selector)]
           .some(element=>element.getClientRects().length>0&&getComputedStyle(element).visibility!=="hidden");
-        const footer=document.querySelector("footer").innerText;
+        const footer=document.querySelector(".below-workspace").innerText;
         return !visible(".wave-editor-caption,.wave-overview-header")&&
           !footer.includes("音声は端末内で処理");
       })(),
@@ -720,7 +720,7 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
       const studio=document.querySelector(".studio");
       return {wave:box(".wave-detail-wrap"),actions:box("#main-player-panel .actions"),
         status:box(".audio-status-row"),tuning:box("#granular-optin-controls"),
-        ab:box("#player-loop-controls"),footer:box("footer"),
+        ab:box("#player-loop-controls"),footer:box("#main-player-panel"),
         diagnosticsVisible:document.querySelector("#runtime-hud").getClientRects().length>0,
         scrollHeight:studio.scrollHeight,clientHeight:studio.clientHeight};
     });
@@ -730,7 +730,7 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     assert.ok(mobileDiagnostics.wave.bottom<=mobileDiagnostics.actions.top&&
       mobileDiagnostics.actions.bottom<=mobileDiagnostics.status.top&&
       mobileDiagnostics.status.bottom<=mobileDiagnostics.tuning.top&&
-      mobileDiagnostics.ab.bottom<=mobileDiagnostics.footer.top,
+      mobileDiagnostics.ab.bottom<=mobileDiagnostics.footer.bottom,
       "expanded mobile diagnostics do not overlap the waveform, controls or footer: "+
         JSON.stringify(mobileDiagnostics));
     // Opening optional diagnostics may extend the page; the main player stays
@@ -751,8 +751,7 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
       "a taller phone viewport gives its extra height to the main waveform: "+
         JSON.stringify({normal:mobileLayout.waveform,tall:tallMobileLayout.waveform}));
     // U07: check actual viewport/safe area geometry before and after rotation.
-    assert.ok(mobileLayout.footer.height<=16&&tallMobileLayout.footer.height<=16,
-      "the source link occupies one compact line, not a padded footer");
+    assert.equal(await mobile.$eval(".below-workspace",el=>el.getClientRects().length),0,"no normal-player footer");
     assert.equal(mobileLayout.footer.bottom,mobileLayout.viewportHeight-28);
     assert.equal(tallMobileLayout.footer.bottom,tallMobileLayout.viewportHeight-28);
     const layoutBeforeRotation=await mobile.evaluate(()=>({
@@ -774,8 +773,8 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
         padding:[style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft],
         overflow:style.overflowY,header:box(".header"),wave:box(".wave-detail-wrap"),
         play:box("#play-main"),tune:box("#granular-optin-controls"),
-        loop:box("#player-loop-controls"),footer:box("footer"),
-        sourceHref:document.querySelector("footer a").getAttribute("href")};
+        loop:box("#player-loop-controls"),footer:box("#main-player-panel"),
+        sourceHref:document.querySelector("#source-link").getAttribute("href")};
     });
     console.log("U07_LANDSCAPE "+JSON.stringify(landscape));
     assert.deepEqual(landscape.padding,["6px","51px","25px","51px"]);
@@ -784,20 +783,19 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
       landscape.wave.right<=landscape.width-51,"landscape respects both cutout sides");
     assert.ok(landscape.wave.height>=150&&landscape.wave.bottom<=landscape.play.top&&
       landscape.play.bottom<=landscape.tune.top&&landscape.tune.bottom<=landscape.loop.top&&
-      landscape.loop.bottom<=landscape.footer.top,"all controls remain ordered, non-overlapping");
+      landscape.loop.bottom<=landscape.footer.bottom,"all controls remain ordered, non-overlapping");
     assert.equal(landscape.overflow,"visible","short landscape uses document scrolling");
-    assert.ok(landscape.footer.height<=16&&
+    assert.ok(
       Math.abs(landscape.studio.bottom-landscape.footer.bottom-25)<=1&&
       Math.abs(landscape.scrollHeight-landscape.studio.bottom)<=1,
       "footer ends at safe area with no second empty scroll region");
     assert.match(landscape.sourceHref,/github\.com\/kinoko34077\/audio-time-frequency-lab$/);
-    await mobile.$eval("footer a",el=>el.scrollIntoView({block:"end"}));
-    const reachable=await mobile.$eval("footer a",el=>{
-      const r=el.getBoundingClientRect();
-      return r.top>=0&&r.bottom<=innerHeight-20&&
-        document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;
+    await mobile.click("#settings-open");
+    const reachable=await mobile.$eval("#source-link",el=>{
+      const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.top>=0&&r.bottom<=innerHeight;
     });
-    assert.ok(reachable,"source link stays reachable above home indicator");
+    assert.ok(reachable,"source link is reachable in settings");
+    await mobile.click("#settings-close");
     await mobile.setViewport({width:393,height:853,deviceScaleFactor:1.5,isMobile:true,hasTouch:true,isLandscape:false});
     await mobileMetrics.send("Emulation.setSafeAreaInsetsOverride",{insets:{
       top:44,bottom:24,left:0,right:0,topMax:44,bottomMax:24,leftMax:0,rightMax:0
@@ -806,7 +804,7 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     await mobile.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const returned=await layoutEvidence(mobile,"mobile-rotated-back");
     assert.equal(returned.footer.bottom,returned.viewportHeight-28);
-    assert.ok(returned.footer.height<=16);
+    assert.equal(await mobile.$eval(".below-workspace",el=>el.getClientRects().length),0);
     assert.deepEqual(await mobile.evaluate(()=>({
       speed:document.querySelector("#granular-speed-value").value,
       pitch:document.querySelector("#granular-pitch-value").value,

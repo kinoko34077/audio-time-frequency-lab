@@ -7,6 +7,7 @@ import {buildWaveformOverview,drawOverviewPeaks,overviewNeedsResample} from "./w
 import {returnToPlaySpeed,scrubSpeed,releaseScrubSpeed,scaleScrubInertia,scrubReturnDuration} from "./scrub-kinetics.mjs";
 import {createPlayerWaveEditor} from "./player-wave-editor.mjs";
 import {getWaveformAppearance} from "./waveform-appearance.mjs";
+import {initFloatingPanelDrag} from "./visual-editor-interactions.mjs";
 import {createDigitWheelPicker} from "./vendor/frequency-warp-ui/digit-wheel-picker.mjs";
 import {attachParameterContextMenu} from "./vendor/frequency-warp-ui/parameter-context-menu.mjs";
 import {mountRangeStepButtons,incrementCanonical} from "./range-stepper.mjs";
@@ -823,6 +824,7 @@ function applyABRange(next,{enabled=ab.enabled,hint="A/B区間を更新しまし
 // One transient precision surface, with a source-fenced draft. No input
 // is sent to playback/loop state until the user explicitly applies it.
 const precisionPanel=$("#source-precision");
+const precisionDrag=initFloatingPanelDrag({host:precisionPanel,head:precisionPanel.querySelector(".settings-head"),storageKey:"audio-lab:precision-position:v1"});
 function closePrecision(){
   precisionPanel.hidden=true;precisionPanel.removeAttribute("open");precisionDraft=null;
   $("#position-options").setAttribute("aria-expanded","false");
@@ -901,6 +903,7 @@ $("#position-options").addEventListener("click",()=>{
   precisionDraft={source:state.source||state.dry,frames:sourceFrames(),rate:state.decoded.sampleRate,
     loop:{...ab},markers:loopMarkers,markerFrame:null,position:currentSourceFrame(),frame:0,valid:true};
   precisionTarget.value="seek";loadPrecisionTarget();precisionPanel.hidden=false;precisionPanel.setAttribute("open","");
+  precisionDrag.restore();
   $("#position-options").setAttribute("aria-expanded","true");
 });
 precisionTarget.addEventListener("change",()=>{if(precisionDraft)loadPrecisionTarget();});

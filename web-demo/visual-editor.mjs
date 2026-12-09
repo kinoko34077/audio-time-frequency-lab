@@ -213,7 +213,7 @@ import {WAVEFORM_APPEARANCE_FIELDS,DEFAULT_WAVEFORM_APPEARANCE,getWaveformAppear
       if(selected)selected.removeAttribute('data-fw-edit-selected');
       if(hovered)hovered.removeAttribute('data-fw-edit-hover');
       selected=null;hovered=null;
-    }else pick(layoutOptIn());
+    }else{interactions.restore();pick(layoutOptIn());}
   });
   save();refresh();pick(layoutOptIn());
   // A stale initial import may finish after OFF; do not expose or apply edits.
