@@ -1,218 +1,144 @@
-name: Validate and publish imported Frequency Warp realtime Audio Lab
-
+name: Retained Pages transport probe (NO DEPLOY)
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: time-frequency-lab-pages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+  actions: read
+  pull-requests: read
 jobs:
-  verify:
-    name: Real browser, Rust/WASM and model regression
-    # Playwright 1.56.0 Chromium does not support ubuntu26.04 runners.
+  transport-probe:
+    name: Read-only source observation and native transport probe
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/retained-pages-transport-probe-1121'
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout exact accepted central validator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          node-version: '22'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Provide python3 alias to Node browser helpers
-        run: |
-          command -v python
-          python --version
-          if ! command -v python3 >/dev/null 2>&1; then
-            ln -s "$(command -v python)" "$RUNNER_TEMP/python3"
-            echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-            export PATH="$RUNNER_TEMP:$PATH"
-          fi
-          python3 --version
-      - name: Install native browser test runtime
-        run: |
-          npm install --no-save --no-package-lock puppeteer-core@24
-          command -v google-chrome
-      - name: Regression for legacy models, live independent factors and asset graph
-        run: |
-          npm test
-      - name: Compile imported upstream Rust DSP to WASM
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo build --manifest-path upstream/frequency-warp-vst/core/Cargo.toml --release --target wasm32-unknown-unknown
-          cp upstream/frequency-warp-vst/core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm web-demo/dsp_core.wasm
-      - name: Stage exact inherited entry graph with new model overlay
-        run: |
-          node web-demo/stage-pages.mjs upstream/frequency-warp-vst/core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm
-          test -s _site/index.html
-          test -s _site/dsp_core.wasm
-          test -s _site/realtime.worklet.js
-          test -s _site/lab-dsp.mjs
-          test -s _site/source-spectral.mjs
-          test -s _site/source-dual.mjs
-          test -s _site/period-joint-multi.mjs
-          test -s _site/period-joint-close.mjs
-          test -s _site/lab-processor.worker.mjs
-          test -s _site/lab-contract.mjs
-          test -s _site/source-rust.mjs
-          test -s _site/progressive-audio-source.mjs
-          test -s _site/vendor/mediabunny-1.66.1.mjs
-          test -s _site/vendor/mediabunny-MPL-2.0.txt
-      - name: Rust engine 3 source-time PCM and pitch measurements
-        run: |
-          WARP_WEB_ROOT=_site node --test web-demo/core-wasm.test.mjs web-demo/source-rust.test.mjs
-      - name: Native Chrome real Rust AudioWorklet with Lab live factors
-        run: |
-          WARP_WEB_ROOT=_site node --test web-demo/lab-live-smoke.test.mjs
-      - name: Native Chrome AudioWorklet raw PCM and short-loop smoke (R2 staging)
-        run: |
-          node --test web-demo/source-pcm-worklet.browser.test.mjs web-demo/reflected-pcm-source.browser.test.mjs
-      - name: Native Chrome real-page raw PCM opt-in and seek without node restart
-        run: |
-          node --test web-demo/source-pcm-player.browser.test.mjs
-      - name: Native Chrome progressive file PCM and last-good-source recovery (muted)
-        run: |
-          node --test web-demo/progressive-audio-source.browser.test.mjs
-      - name: Native Chrome individual-period Worker on shared PCM source clock
-        run: |
-          node --test web-demo/lab-stream.browser.test.mjs
-      - name: Native Chrome recorded CC0 upright piano file-to-R3 Worklet (real recording)
-        run: |
-          node --test web-demo/source-recorded-player.browser.test.mjs
-      - name: Native Chrome recorded piano live PV speed and pitch continuity
-        run: |
-          node --test web-demo/source-pv-live-edit.browser.test.mjs
-      - name: Install compressed real-song test encoder (CI only)
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          encoder_ready() {
-            command -v ffmpeg >/dev/null &&
-              timeout 15s ffmpeg -nostdin -v error -f lavfi -i 'anullsrc=r=48000:cl=stereo' -t 0.1 -codec:a libmp3lame -b:a 192k -f mp3 -y /dev/null
-          }
-          if ! encoder_ready; then
-            sudo timeout 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
-            sudo timeout 120s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends ffmpeg
-          fi
-          encoder_ready
-          ffmpeg -version
-      - name: Fetch complete CC0 stereo orchestral music (test-only, not published)
-        run: |
-          set -euo pipefail
-          curl --fail --location --silent --show-error --retry 3 --retry-delay 3 --connect-timeout 20 --max-time 180             --user-agent 'Mozilla/5.0'             'https://opengameart.org/sites/default/files/determined_pursuit_loop.wav'             --output web-demo/test-fixtures/determined-pursuit-cc0-full-stereo.wav
-          test "$(stat -c%s web-demo/test-fixtures/determined-pursuit-cc0-full-stereo.wav)" -gt 4000000
-          printf '%s  %s\n' 'e4f3be098b50213b56a60aefe60fffae79cd9f7c9008088f93c187ef1bbc856b' 'web-demo/test-fixtures/determined-pursuit-cc0-full-stereo.wav' | sha256sum -c
-          file web-demo/test-fixtures/determined-pursuit-cc0-full-stereo.wav
-      - name: Native Chrome COMPLETE real stereo orchestral song, musical sections, L-R fidelity and mobile player (R2)
-        run: |
-          node --test web-demo/source-stereo-music.browser.test.mjs
-      - name: Native Chrome realtime graph capacity and recorded ultrashort output PCM (R2)
-        run: |
-          node --test web-demo/source-recorded-worklet-capacity.browser.test.mjs
-      - name: Native Chrome R4 playback-first real-file and A/B/tab-state regression
-        run: |
-          node --test web-demo/player-first.browser.test.mjs
-      - name: Native Chrome main-player recorded sound output and gesture integration (R2/R3)
-        run: |
-          node --test web-demo/player-output-integration.browser.test.mjs web-demo/audio-output-route.browser.test.mjs
-      - name: Native Chrome individual-period Worker A/B editing and loop
-        run: |
-          node --test web-demo/lab-stream.ab-loop.browser.test.mjs
-      - name: Install Japanese glyphs for actual UI screenshot review
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-noto-cjk
-          fc-match 'Noto Sans CJK JP'
-      - name: Native Chrome UI visual audit with desktop and mobile screenshots
-        if: always()
-        run: |
-          node --test web-demo/player-visual.browser.test.mjs
-      - name: Native Chrome stereo L/R waveform selector and interaction contract
-        if: always()
-        run: |
-          node --test web-demo/player-channel-view.browser.test.mjs
-      - name: Coalesce waveform paints during progressive PCM loading
-        if: always()
-        run: |
-          node --test web-demo/player-wave-overview-refresh.browser.test.mjs
-      - name: Cross-viewport Chrome gesture and UX audit (320px to desktop incl Android-size)
-        if: always()
-        run: |
-          node --test web-demo/player-cross-viewport.browser.test.mjs
-      - name: Mobile tuning alignment and continuous waveform zoom
-        run: |
-          node --test web-demo/player-tuning-zoom.browser.test.mjs
-      - name: Preserve UI screenshots for human visual review
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: audio-lab-ui-review-${{ github.run_number }}
-          path: ui-review-screenshots/*.png
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Native Chrome opt-in granular controls with precise signed speed and pitch (R3)
-        run: |
-          node --test web-demo/source-granular-player.browser.test.mjs
-      - name: Native Chrome post-render PCM stress evidence (R2, not gapless acceptance)
-        run: |
-          node --test web-demo/source-pcm-stress.browser.test.mjs
-      - name: Browser tooling (test runtime only)
-        run: |
-          python3 -m pip install --user playwright==1.56.0
-          python3 -m playwright install chromium
-      - name: Inherited native file picker, Rust streaming and model overlay
-        run: |
-          python3 -m http.server 8123 --bind 127.0.0.1 --directory _site > /tmp/audio-lab-source-server.log 2>&1 &
-          python3 tests/upstream_overlay_smoke.py
-      - name: Full-length stereo auto-preview across all models
-        run: |
-          LAB_TEST_ORIGIN=http://127.0.0.1:8123/ python3 tests/long_model_smoke.py
-      - name: Legacy lab regression stays available in repository
-        run: |
-          python3 -m http.server 8124 --bind 127.0.0.1 --directory . > /tmp/audio-lab-legacy-server.log 2>&1 &
-          LAB_TEST_ORIGIN=http://127.0.0.1:8124/ python3 tests/browser_smoke.py
-      - name: Upload tested inherited realtime site
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  deploy:
-    name: Publish native realtime audio Lab
-    if: github.event_name != 'pull_request'
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/configure-pages@v5
-      - id: deployment
-        uses: actions/deploy-pages@v4
-      - name: Verify public inherited Rust app and model assets
+          repository: kinoko34077/devflow
+          ref: 940d3cac81055b5b90ee6192b6170f079a65e2a5
+          path: shared-source
+          persist-credentials: false
+      - name: Observe existing PR artifact without granting reuse
+        id: observe
         env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          DEVFLOW_GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -eu
-          base="${PAGE_URL%/}"
-          for asset in index.html style.css app.mjs dsp.mjs dsp_core.wasm realtime.worklet.js lab-dsp.mjs lab-contract.mjs lab-processor.worker.mjs period-joint.mjs period-joint-multi.mjs period-joint-close.mjs; do
-            curl --fail --silent --show-error --location --retry 8 --retry-delay 3 --retry-all-errors "$base/$asset" -o "/tmp/$asset"
-            test -s "/tmp/$asset"
-          done
-          grep -q 'lab-model' /tmp/index.html
-          grep -q 'frequency-warp-rust' /tmp/realtime.worklet.js
-          echo 'PASS public inherited Rust/WASM AudioWorklet and model overlay assets.'
+          test "$GITHUB_REPOSITORY" = kinoko34077/audio-time-frequency-lab
+          test "$(git -C shared-source rev-parse HEAD)" = 940d3cac81055b5b90ee6192b6170f079a65e2a5
+          test "$(git -C shared-source rev-parse 'HEAD^{tree}')" = 5cf50d14219a77a8be7211bd46d73fdda5f9ab00
+          python3 -I -B - <<'PY'
+          import json, os, sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+          sys.path.insert(0, str(Path("shared-source").resolve()))
+          from tools.ci_github_evidence import ArtifactProducer, read_retained_artifact_candidate
+          from tools.devflow_mcp_core import GitHubReader
+          repo = "kinoko34077/audio-time-frequency-lab"
+          producer = ArtifactProducer(1423922402, "main", 388136221, ".github/workflows/pages.yml",
+              "a74dcb606ee5f6a6bf490bfab5b7682d72bb91d1", "Real browser, Rust/WASM and model regression",
+              "Checkout verification candidate ", "Upload tested inherited realtime site ", "github-pages")
+          result = read_retained_artifact_candidate(GitHubReader.from_env(), repo, 222,
+              "dc83ddcac21014f218ef1d42af6e3884fdad6855", 48198991268, producer, now=datetime.now(timezone.utc))
+          print(json.dumps({k:result.get(k) for k in ("status","candidate_kind","decision","reason","can_skip_verification","can_authorize_publication")}))
+          assert result["status"] == "OBSERVED" and result["candidate_kind"] == "SYNTHETIC_MERGE"
+          assert result["decision"]["action"] == "REUSE_CANDIDATE"
+          assert result["can_skip_verification"] is False and result["can_authorize_publication"] is False
+          artifact = result["artifact"]
+          assert artifact["id"] == 16235431192
+          assert artifact["digest"] == "sha256:64b05057d33b4355d1f52f8f6067ec77aec4c3f7c887d24c1290bf7aecac3f4e"
+          root = Path(os.environ["RUNNER_TEMP"])
+          (root/"probe-observation.json").write_text(json.dumps(result, sort_keys=True, allow_nan=False))
+          (root/"probe-raw").mkdir()
+          (root/"probe-staged").mkdir()
+          (root/"probe-readback").mkdir()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+              stream.write(f"artifact_id={artifact['id']}\n")
+          PY
+      - name: Download same-repo original ZIP
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3
+        with:
+          artifact-ids: ${{ steps.observe.outputs.artifact_id }}
+          run-id: 48198991268
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/probe-raw
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Verify unchanged tar with existing central validator
+        shell: bash
+        env:
+          DEVFLOW_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -B - <<'PY'
+          import hashlib, json, os, sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+          sys.path.insert(0, str(Path("shared-source").resolve()))
+          from tools.ci_github_evidence import ArtifactProducer, read_retained_artifact_candidate
+          from tools.ci_retained_artifact import read_verified_pages_tar
+          from tools.devflow_mcp_core import GitHubReader
+          root = Path(os.environ["RUNNER_TEMP"])
+          saved = json.loads((root/"probe-observation.json").read_text())
+          producer = ArtifactProducer(1423922402, "main", 388136221, ".github/workflows/pages.yml",
+              "a74dcb606ee5f6a6bf490bfab5b7682d72bb91d1", "Real browser, Rust/WASM and model regression",
+              "Checkout verification candidate ", "Upload tested inherited realtime site ", "github-pages")
+          current = read_retained_artifact_candidate(GitHubReader.from_env(), os.environ["GITHUB_REPOSITORY"], 222,
+              "dc83ddcac21014f218ef1d42af6e3884fdad6855", 48198991268, producer, now=datetime.now(timezone.utc))
+          assert json.dumps(saved, sort_keys=True) == json.dumps(current, sort_keys=True)
+          entries = list((root/"probe-raw").iterdir())
+          assert len(entries) == 1 and entries[0].is_file() and not entries[0].is_symlink()
+          payload = read_verified_pages_tar(entries[0].read_bytes(), saved["artifact"],
+              max_archive_bytes=10*1024*1024, max_tar_bytes=10*1024*1024,
+              required_files=("index.html", "dsp_core.wasm"))
+          digest = hashlib.sha256(payload).hexdigest()
+          assert len(payload) == 1925120 and digest == "793db2c7a47c71d08c26cb1c765f363127738eaa223242e008f4f783c9b0e626"
+          (root/"probe-staged/artifact.tar").write_bytes(payload)
+          print("original_tar_bytes", len(payload), "sha256", digest)
+          PY
+      - name: Upload same bytes under non-Pages probe name
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: retained-pages-transport-probe
+          path: ${{ runner.temp }}/probe-staged/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+      - name: Read back current-run native artifact
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3
+        with:
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/probe-readback
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Compare native readback to original tar
+        shell: bash
+        env:
+          DEVFLOW_GITHUB_TOKEN: ${{ github.token }}
+          PROBE_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: |
+          python3 -I -B - <<'PY'
+          import hashlib, os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("shared-source").resolve()))
+          from tools.ci_retained_artifact import read_verified_pages_tar
+          from tools.devflow_mcp_core import GitHubReader
+          root = Path(os.environ["RUNNER_TEMP"])
+          result = GitHubReader.from_env().get_action_run_artifacts(os.environ["GITHUB_REPOSITORY"], int(os.environ["GITHUB_RUN_ID"]), "retained-pages-transport-probe")
+          assert result["total_count"] == 1 and len(result["artifacts"]) == 1
+          artifact = result["artifacts"][0]
+          assert artifact["id"] == int(os.environ["PROBE_ID"])
+          entries = list((root/"probe-readback").iterdir())
+          assert len(entries) == 1 and entries[0].is_file() and not entries[0].is_symlink()
+          payload = read_verified_pages_tar(entries[0].read_bytes(), artifact,
+              max_archive_bytes=10*1024*1024, max_tar_bytes=10*1024*1024,
+              required_files=("index.html", "dsp_core.wasm"))
+          assert payload == (root/"probe-staged/artifact.tar").read_bytes()
+          print("NATIVE_TRANSPORT_BYTE_MATCH", len(payload), hashlib.sha256(payload).hexdigest())
+          PY
