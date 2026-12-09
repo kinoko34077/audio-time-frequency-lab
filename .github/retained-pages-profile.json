@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "repository": "kinoko34077/audio-time-frequency-lab",
+  "producer": {
+    "repository_id": 1423922402,
+    "branch": "main",
+    "workflow_id": 388136221,
+    "workflow_path": ".github/workflows/pages.yml",
+    "workflow_blob_sha": "280439090e117dd7f749e6ff6335783e4110667e",
+    "job_name": "Real browser, Rust/WASM and model regression",
+    "checkout_prefix": "Checkout verification candidate ",
+    "upload_prefix": "Upload tested inherited realtime site ",
+    "artifact_name": "github-pages"
+  },
+  "max_archive_bytes": 33554432,
+  "max_tar_bytes": 134217728,
+  "required_files": [
+    "index.html",
+    "dsp_core.wasm",
+    "realtime.worklet.js",
+    "lab-dsp.mjs",
+    "source-spectral.mjs",
+    "source-dual.mjs",
+    "period-joint-multi.mjs",
+    "period-joint-close.mjs",
+    "lab-processor.worker.mjs",
+    "lab-contract.mjs",
+    "source-rust.mjs",
+    "progressive-audio-source.mjs",
+    "vendor/mediabunny-1.66.1.mjs",
+    "vendor/mediabunny-MPL-2.0.txt",
+    "style.css",
+    "app.mjs",
+    "dsp.mjs",
+    "period-joint.mjs"
+  ]
+}

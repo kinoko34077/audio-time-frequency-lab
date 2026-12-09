@@ -20,15 +20,36 @@ jobs:
     # Playwright 1.56.0 Chromium does not support ubuntu26.04 runners.
     runs-on: ubuntu-24.04
     timeout-minutes: 28
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout verification candidate ${{ github.sha }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # prior actual v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Approved promotion of an already tested exact tree and original artifact.
+      # This does not claim that a new execution with today's dependencies passed.
+      # The independent profile approval is required; PRs and dispatches run normally.
+      - name: Transfer exact verified Pages output from the merged PR
+        id: retained
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DEVFLOW_RETAINED_PAGES_MAIN_VERIFICATION_PROFILE_SHA256 != ''
+        uses: kinoko34077/devflow/actions/retained-pages@f2e35c1221853cea95b1af202fd8b4a920f2db98
+        with:
+          host-profile: ${{ github.workspace }}/.github/retained-pages-profile.json
+          approved-digest: ${{ vars.DEVFLOW_RETAINED_PAGES_MAIN_VERIFICATION_PROFILE_SHA256 }}
       - uses: actions/setup-node@v4
+        if: steps.retained.outputs.transferred != 'true'
         with:
           node-version: '22'
       - uses: actions/setup-python@v5
+        if: steps.retained.outputs.transferred != 'true'
         with:
           python-version: '3.11'
       - name: Provide python3 alias to Node browser helpers
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           command -v python
           python --version
@@ -39,18 +60,22 @@ jobs:
           fi
           python3 --version
       - name: Install native browser test runtime
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           npm install --no-save --no-package-lock puppeteer-core@24
           command -v google-chrome
       - name: Regression for legacy models, live independent factors and asset graph
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           npm test
       - name: Compile imported upstream Rust DSP to WASM
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           rustup target add wasm32-unknown-unknown
           cargo build --manifest-path upstream/frequency-warp-vst/core/Cargo.toml --release --target wasm32-unknown-unknown
           cp upstream/frequency-warp-vst/core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm web-demo/dsp_core.wasm
       - name: Stage exact inherited entry graph with new model overlay
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node web-demo/stage-pages.mjs upstream/frequency-warp-vst/core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm
           test -s _site/index.html
@@ -68,30 +93,39 @@ jobs:
           test -s _site/vendor/mediabunny-1.66.1.mjs
           test -s _site/vendor/mediabunny-MPL-2.0.txt
       - name: Rust engine 3 source-time PCM and pitch measurements
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           WARP_WEB_ROOT=_site node --test web-demo/core-wasm.test.mjs web-demo/source-rust.test.mjs
       - name: Native Chrome real Rust AudioWorklet with Lab live factors
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           WARP_WEB_ROOT=_site node --test web-demo/lab-live-smoke.test.mjs
       - name: Native Chrome AudioWorklet raw PCM and short-loop smoke (R2 staging)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-pcm-worklet.browser.test.mjs web-demo/reflected-pcm-source.browser.test.mjs
       - name: Native Chrome real-page raw PCM opt-in and seek without node restart
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-pcm-player.browser.test.mjs
       - name: Native Chrome progressive file PCM and last-good-source recovery (muted)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/progressive-audio-source.browser.test.mjs
       - name: Native Chrome individual-period Worker on shared PCM source clock
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/lab-stream.browser.test.mjs
       - name: Native Chrome recorded CC0 upright piano file-to-R3 Worklet (real recording)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-recorded-player.browser.test.mjs
       - name: Native Chrome recorded piano live PV speed and pitch continuity
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-pv-live-edit.browser.test.mjs
       - name: Install compressed real-song test encoder (CI only)
+        if: steps.retained.outputs.transferred != 'true'
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -106,6 +140,7 @@ jobs:
           encoder_ready
           ffmpeg -version
       - name: Fetch complete CC0 stereo orchestral music (test-only, not published)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           set -euo pipefail
           curl --fail --location --silent --show-error --retry 3 --retry-delay 3 --connect-timeout 20 --max-time 180             --user-agent 'Mozilla/5.0'             'https://opengameart.org/sites/default/files/determined_pursuit_loop.wav'             --output web-demo/test-fixtures/determined-pursuit-cc0-full-stereo.wav
@@ -113,46 +148,53 @@ jobs:
           printf '%s  %s\n' 'e4f3be098b50213b56a60aefe60fffae79cd9f7c9008088f93c187ef1bbc856b' 'web-demo/test-fixtures/determined-pursuit-cc0-full-stereo.wav' | sha256sum -c
           file web-demo/test-fixtures/determined-pursuit-cc0-full-stereo.wav
       - name: Native Chrome COMPLETE real stereo orchestral song, musical sections, L-R fidelity and mobile player (R2)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-stereo-music.browser.test.mjs
       - name: Native Chrome realtime graph capacity and recorded ultrashort output PCM (R2)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-recorded-worklet-capacity.browser.test.mjs
       - name: Native Chrome R4 playback-first real-file and A/B/tab-state regression
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/player-first.browser.test.mjs
       - name: Native Chrome main-player recorded sound output and gesture integration (R2/R3)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/player-output-integration.browser.test.mjs web-demo/audio-output-route.browser.test.mjs
       - name: Native Chrome individual-period Worker A/B editing and loop
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/lab-stream.ab-loop.browser.test.mjs
       - name: Install Japanese glyphs for actual UI screenshot review
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-cjk
           fc-match 'Noto Sans CJK JP'
       - name: Native Chrome UI visual audit with desktop and mobile screenshots
-        if: always()
+        if: always() && steps.retained.outcome != 'failure' && steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/player-visual.browser.test.mjs
       - name: Native Chrome stereo L/R waveform selector and interaction contract
-        if: always()
+        if: always() && steps.retained.outcome != 'failure' && steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/player-channel-view.browser.test.mjs
       - name: Coalesce waveform paints during progressive PCM loading
-        if: always()
+        if: always() && steps.retained.outcome != 'failure' && steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/player-wave-overview-refresh.browser.test.mjs
       - name: Cross-viewport Chrome gesture and UX audit (320px to desktop incl Android-size)
-        if: always()
+        if: always() && steps.retained.outcome != 'failure' && steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/player-cross-viewport.browser.test.mjs
       - name: Mobile tuning alignment and continuous waveform zoom
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/player-tuning-zoom.browser.test.mjs
       - name: Preserve UI screenshots for human visual review
-        if: always()
+        if: always() && steps.retained.outcome != 'failure' && steps.retained.outputs.transferred != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: audio-lab-ui-review-${{ github.run_number }}
@@ -160,35 +202,43 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Native Chrome opt-in granular controls with precise signed speed and pitch (R3)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-granular-player.browser.test.mjs
       - name: Native Chrome post-render PCM stress evidence (R2, not gapless acceptance)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           node --test web-demo/source-pcm-stress.browser.test.mjs
       - name: Browser tooling (test runtime only)
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           python3 -m pip install --user playwright==1.56.0
           python3 -m playwright install chromium
       - name: Inherited native file picker, Rust streaming and model overlay
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           python3 -m http.server 8123 --bind 127.0.0.1 --directory _site > /tmp/audio-lab-source-server.log 2>&1 &
           python3 tests/upstream_overlay_smoke.py
       - name: Full-length stereo auto-preview across all models
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           LAB_TEST_ORIGIN=http://127.0.0.1:8123/ python3 tests/long_model_smoke.py
       - name: Legacy lab regression stays available in repository
+        if: steps.retained.outputs.transferred != 'true'
         run: |
           python3 -m http.server 8124 --bind 127.0.0.1 --directory . > /tmp/audio-lab-legacy-server.log 2>&1 &
           LAB_TEST_ORIGIN=http://127.0.0.1:8124/ python3 tests/browser_smoke.py
-      - name: Upload tested inherited realtime site
-        if: github.event_name != 'pull_request'
+      # Preserve the tested site for exact-candidate promotion as well as
+      # the existing main deployment. PRs cannot deploy.
+      - name: Upload tested inherited realtime site ${{ github.sha }}
+        if: steps.retained.outputs.transferred != 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
     name: Publish native realtime audio Lab
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
