@@ -30,12 +30,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # Explicit owner approval of the entire main verify guarantee is required.
-      # A mere artifact candidate or unapproved profile must never skip CI.
+      # Approved promotion of an already tested exact tree and original artifact.
+      # This does not claim that a new execution with today's dependencies passed.
+      # The independent profile approval is required; PRs and dispatches run normally.
       - name: Transfer exact verified Pages output from the merged PR
         id: retained
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DEVFLOW_RETAINED_PAGES_MAIN_VERIFICATION_PROFILE_SHA256 != ''
-        uses: kinoko34077/devflow/actions/retained-pages@5977946e6d7661274ad4e8207c6df0ed154ea335
+        uses: kinoko34077/devflow/actions/retained-pages@f2e35c1221853cea95b1af202fd8b4a920f2db98
         with:
           host-profile: ${{ github.workspace }}/.github/retained-pages-profile.json
           approved-digest: ${{ vars.DEVFLOW_RETAINED_PAGES_MAIN_VERIFICATION_PROFILE_SHA256 }}
