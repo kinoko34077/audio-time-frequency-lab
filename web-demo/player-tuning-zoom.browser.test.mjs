@@ -424,7 +424,8 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
         // Same production editor, now an actual stereo sample source.
         // Legacy aggregate peaks cannot be passed off as independent left/right data.
         sourceFrames=128;position=64/rate;
-        const colors=[[117,217,197],[143,184,255]];
+        // Fixed expected L, R and opaque LR multiply RGB for the new default palette.
+        const colors=[[117,217,197],[255,184,250],[117,157,193]];
         const hasColor=(fx,fy,index)=>{
           const ctx=canvas.getContext("2d"),x=Math.round(fx*canvas.width),y=Math.round(fy*canvas.height);
           const left=Math.max(0,x-4),top=Math.max(0,y-4),
@@ -449,18 +450,18 @@ test("tuning rails stay fixed while compact fields change and held zoom redraws 
         editor.refresh(true);
         const pending=canvas.getAttribute("aria-busy")==="true"&&
           channelToggle.hidden===false&&channelToggle.textContent==="LR"&&
-          !hasColor(.5,.3,0)&&!hasColor(.5,.5,0)&&!hasColor(.5,.7,1);
+          !hasColor(.5,.3,0)&&!hasColor(.5,.5,0)&&!hasColor(.5,.7,1)&&!hasColor(.5,.5,2);
         await new Promise(resolve=>setTimeout(resolve,180));
         editor.refresh(true);
         const samples={span:editor.spanFrames,mode:holder.dataset.waveformMode,
           selectorVisible:!channelToggle.hidden&&getComputedStyle(channelToggle).display!=="none",
           selectorLabel:channelToggle.getAttribute("aria-label"),label:zoomLabel.textContent,
-          pending,coarseCleared:!hasColor(.5,.5,0),leftPoint:hasColor(.5,.3,0),rightPoint:hasColor(.5,.7,1),
+          pending,coarseCleared:!hasColor(.5,.5,0)&&!hasColor(.5,.5,1)&&!hasColor(.5,.5,2),leftPoint:hasColor(.5,.3,0),rightPoint:hasColor(.5,.7,1),
           leftConnection:hasColor(.75,.45,0),rightConnection:hasColor(.75,.55,1)};
         position=66/rate;editor.refresh(true);
-        samples.silentPoint=hasColor(.5,.5,0)||hasColor(.5,.5,1);
+        samples.silentPoint=hasColor(.5,.5,2);
         position=0;editor.refresh(true);
-        samples.outsideBlank=!hasColor(.25,.3,0)&&!hasColor(.25,.7,1);
+        samples.outsideBlank=!hasColor(.25,.3,0)&&!hasColor(.25,.7,1)&&!hasColor(.25,.5,2);
         // W9: use actual raster color and aria/read-state, including
         // failure and a new source recovery, not only a cache flag.
         const pixel=(fx,fy)=>{
