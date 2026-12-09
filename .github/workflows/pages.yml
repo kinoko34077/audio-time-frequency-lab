@@ -21,7 +21,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout verification candidate ${{ github.sha }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -182,7 +185,7 @@ jobs:
           LAB_TEST_ORIGIN=http://127.0.0.1:8124/ python3 tests/browser_smoke.py
       # Preserve the tested site for exact-candidate promotion as well as
       # the existing main deployment. PRs cannot deploy.
-      - name: Upload tested inherited realtime site
+      - name: Upload tested inherited realtime site ${{ github.sha }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
