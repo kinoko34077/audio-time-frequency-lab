@@ -4,7 +4,8 @@ import {createModelStream} from "./lab-stream.mjs";
 import {createSourcePCMBridge} from "./source-pcm-bridge.mjs";
 import {createProgressiveAudioSource} from "./progressive-audio-source.mjs";
 import {buildWaveformOverview,drawOverviewPeaks,overviewNeedsResample} from "./waveform-range-peaks.mjs";
-import {returnToPlaySpeed,scrubSpeed,releaseScrubSpeed,scaleScrubInertia,scrubReturnDuration} from "./scrub-kinetics.mjs";
+import {returnToPlaySpeed,scaleScrubInertia,scrubReturnDuration} from "./scrub-kinetics.mjs";
+import {mountOverviewScrub} from "./overview-scrub.mjs";
 import {createPlayerWaveEditor} from "./player-wave-editor.mjs";
 import {getWaveformAppearance} from "./waveform-appearance.mjs";
 import {initFloatingPanelDrag} from "./visual-editor-interactions.mjs";
@@ -389,8 +390,10 @@ function waveformScrubMotion(speed,phase,sourceFrame=null){
 document.addEventListener("visibilitychange",()=>{
   // The display RAF may stop in the background while the audio Worklet
   // continues. End only the temporary override, not the transport.
-  if(document.hidden&&(scrubMotionFrame||temporaryScrubSpeed!==null))
-    cancelTemporaryScrub();
+  if(document.hidden){
+    overviewScrub?.cancel();
+    if(scrubMotionFrame||temporaryScrubSpeed!==null)cancelTemporaryScrub();
+  }
   if(!document.hidden){
     // Continue the existing source grid, not a new scan of completed bins.
     if(state.source)void sampleSourceOverview(state.source);
@@ -1443,11 +1446,11 @@ async function sampleSourceOverview(source){
     onComplete:()=>{drawAudio();detailWaveEditor?.refreshOverview();}
   });
 }
-let activeWavePointer=null;
+let overviewScrub=null;
 function playPosition(){
   // During a native gesture the latest finger/mouse position is the UI source
   // of truth; callback progress/command ACK can lag behind the dragged point.
-  if(activeWavePointer!==null||detailWaveScrubbing)return state.seek;
+  if(overviewScrub?.active||detailWaveScrubbing)return state.seek;
   if(!state.player||!state.ctx||!duration())return state.seek;
   if(state.player.labStream)return state.player.stream.sourcePositionAt();
   if(state.player.rawPCM){
@@ -1471,7 +1474,7 @@ function playPosition(){
 // transport control: a prediction must NEVER become a seek command.
 function displayPlayPosition(){
   const p=state.player;
-  if(activeWavePointer!==null||detailWaveScrubbing||
+  if(overviewScrub?.active||detailWaveScrubbing||
      !p?.rawPCM||p.paused||!state.ctx||!state.decoded||!hasAudioSource())
     return playPosition();
   const progress=p.pcmBridge?.latest;
@@ -1520,114 +1523,37 @@ function refreshPlayhead(force=false){
   });
   paintPlayhead(force);
 }
-function waveFrameFromPointer(e){
-  if(!hasAudioSource())return 0;
-  const rect=$("#wave").getBoundingClientRect();
-  const fraction=clamp((e.clientX-rect.left)/rect.width,0,.999999);
-  return Math.min(sourceFrames()-1,
-    Math.max(0,Math.round(fraction*sourceFrames())));
-}
-function playheadFromPointer(e,startIfStopped=true,scrub=false){
+function positionOverview({fraction},scrub=false){
   if(!hasAudioSource())return;
-  const rect=$("#wave").getBoundingClientRect();
-  const frac=clamp((e.clientX-rect.left)/rect.width,0,.999999);
-  state.seek=frac*duration();
-  if(state.player){
-    // Detailed and overview gestures own a single atomic scratch cursor+
-    // speed transaction. Do not send an extra reset-heavy seek-window.
-    if((!scrub||!state.player.rawPCM||!state.player.granular||
-        state.player.paused)&&!state.player.initializing)seek(state.seek);
-  }else if(startIfStopped){
-    const launchAt=state.seek;
-    void play(preferredWaveMode(),launchAt)
-      .catch(err=>message("再生失敗: "+err.message,"error"));
-  }
+  state.seek=fraction*duration();
+  if(state.player&&(!scrub||!state.player.rawPCM||!state.player.granular||
+      state.player.paused)&&!state.player.initializing)seek(state.seek);
   refreshStatusSeek();
 }
 function refreshStatusSeek(){
   paintPlayhead(true);
 }
-// The WHOLE-TRACK overview and detailed fixed-playhead editor must share the
-// same atomic scratch behavior; before #66 this overview still called seek()
-// on every pointermove and erased granular overlap even after detail was fixed.
-let overviewGesture=null;
+// Whole-track gesture geometry/lifecycle belongs to the shared ATF module.
 const waveSurface=$("#wave");
-waveSurface.addEventListener("pointerdown",e=>{
-  if(!hasAudioSource()||(e.pointerType==="mouse"&&e.button!==0))return;
-  if(activeWavePointer!==null)return;
-  if((GRANULAR_EXPERIMENT||mainTab()==="player"&&isPCMModel(lab.mode))&&e.isTrusted&&
-     (!state.player||(state.player.rawPCM&&state.player.granular))){
-    cancelTemporaryScrub(false);
-    activeWavePointer=e.pointerId;
-    const frame=waveFrameFromPointer(e),now=performance.now();
-    overviewGesture={frame,lastFrame:frame,lastTime:now,lastMovedAt:-Infinity,
-      startX:e.clientX,dragStarted:false,velocity:0,idleTimer:null};
-    // For a tap while stopped, select the frame but never launch sound.
-    // Existing playback may be held at 0x for hands-on scratching.
-    if(state.player)waveformScrubMotion(0,"hold",frame);
-    try{waveSurface.setPointerCapture(e.pointerId);}catch{}
-    playheadFromPointer(e,false,true);
-  }else{
-    // Other model modes still seek on tap, but a tap alone must never
-    // start either the Rust/Worker or original PCM playback path.
-    playheadFromPointer(e,false);
-  }
+waveSurface.style.touchAction="none";
+$("#wave-hint").textContent="波形を押したまま動かしてスクラブ";
+overviewScrub=mountOverviewScrub({canvas:waveSurface,
+  getMaterial:()=>hasAudioSource()?{key:state.decoded,frames:sourceFrames(),sampleRate:state.decoded.sampleRate}:null,
+  canTrack:e=>PLAYER_GRANULAR_AVAILABLE&&(GRANULAR_EXPERIMENT||mainTab()==="player"&&isPCMModel(lab.mode))&&e.isTrusted&&
+    (!state.player||(state.player.rawPCM&&state.player.granular)),
+  onFallback:p=>positionOverview(p),
+  onPress:p=>{cancelTemporaryScrub(false);if(state.player)waveformScrubMotion(0,"hold",p.frame);},
+  onStart:p=>{
+    if(!state.player){
+      state.seek=p.frame/state.decoded.sampleRate;
+      void play(preferredWaveMode(),state.seek)
+        .catch(err=>message("スクラブ試聴を開始できません: "+err.message,"error"));
+    }
+  },
+  onMotion:waveformScrubMotion,
+  onPosition:p=>positionOverview(p,true),
+  onTap:p=>cancelTemporaryScrub(true,p.frame)
 });
-if(PLAYER_GRANULAR_AVAILABLE){
-  waveSurface.style.touchAction="none";
-  $("#wave-hint").textContent="波形を押したまま動かしてスクラブ";
-  waveSurface.addEventListener("pointermove",e=>{
-    if(activeWavePointer!==e.pointerId||!overviewGesture)return;
-    const g=overviewGesture,now=performance.now(),frame=waveFrameFromPointer(e);
-    // A touch tap and sub-3px jitter are not intent to start playback.
-    // True dragging still previews signed source motion.
-    if(!g.dragStarted){
-      if(Math.abs(e.clientX-g.startX)<=3)return;
-      g.dragStarted=true;
-      if(!state.player){
-        state.seek=frame/state.decoded.sampleRate;
-        void play(preferredWaveMode(),state.seek)
-          .catch(err=>message("スクラブ試聴を開始できません: "+err.message,"error"));
-      }
-    }
-    const speed=scrubSpeed(g.lastFrame,frame,now-g.lastTime,
-      state.decoded.sampleRate);
-    g.velocity=speed;g.lastMovedAt=now;g.lastTime=now;g.lastFrame=frame;
-    clearTimeout(g.idleTimer);
-    g.idleTimer=setTimeout(()=>{
-      if(activeWavePointer===e.pointerId&&overviewGesture===g){
-        g.velocity=0;
-        waveformScrubMotion(0,"hold",g.lastFrame);
-      }
-    },90);
-    waveformScrubMotion(speed,"move",frame);
-    playheadFromPointer(e,false,true);
-    e.preventDefault();
-  });
-  const finishWave=e=>{
-    if(activeWavePointer!==e.pointerId)return;
-    const g=overviewGesture;
-    if(g){
-      clearTimeout(g.idleTimer);
-      if(e.type==="pointerup"){
-        playheadFromPointer(e,false,true);
-        if(g.dragStarted)
-          waveformScrubMotion(releaseScrubSpeed(g.velocity,
-            performance.now()-g.lastMovedAt),"release");
-        else cancelTemporaryScrub(true,waveFrameFromPointer(e));
-        // A tap has no throw velocity. It must not leave 480ms of
-        // artificial inertia or an audible hold pending after pointerup.
-      }else waveformScrubMotion(0,"cancel");
-    }
-    overviewGesture=null;activeWavePointer=null;
-    try{
-      if(waveSurface.hasPointerCapture(e.pointerId))
-        waveSurface.releasePointerCapture(e.pointerId);
-    }catch{}
-  };
-  for(const type of ["pointerup","pointercancel","lostpointercapture"])
-    waveSurface.addEventListener(type,finishWave);
-}
 // Dedicated detail viewport: zoomed waveform moves under a fixed central
 // playhead; original #wave remains a full-track overview and legacy test API.
 detailWaveEditor=createPlayerWaveEditor({
@@ -1967,7 +1893,7 @@ async function stop(){
   // file replacement and explicit stop must never be undone by an old click.
   state.transportEpoch++;
   setMainTransportIcon("play","再生");
-  activeWavePointer=null;
+  overviewScrub?.cancel(false);
   if(state.rebuildTimer){clearTimeout(state.rebuildTimer);state.rebuildTimer=null;}
   const p=state.player;
   if(!p){
