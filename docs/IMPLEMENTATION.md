@@ -11,7 +11,7 @@
 | 永続PCM経路・レンダリング・コマンド | source-pcm-bridge.mjs, source-pcm.worklet.js, source-pcm-renderer.mjs |
 | モデル固有DSP | source-spectral.mjs, source-granular.mjs, source-dual.mjs, source-am.mjs, source-rust.mjs 等 |
 | 任意個別波長研究経路 | lab-stream.mjs, lab-processor.worker.mjs, lab-dsp.mjs, period-joint*.mjs |
-| 波形・目印・長押し | player-wave-editor.mjs, waveform-range-peaks.mjs, player-ab-markers.mjs, press-repeat.mjs |
+| 波形・目印・長押し | player-wave-editor.mjs, overview-scrub.mjs, waveform-range-peaks.mjs, player-ab-markers.mjs, press-repeat.mjs |
 | 音量/mute・音声出力 | audio-output-level.mjs, audio-route.mjs（新共通routerの通常app採用は別工程） |
 | 公開資産 | stage-pages.mjs, .github/workflows/pages.yml |
 
