@@ -99,7 +99,7 @@
     const summary=$("#audio-state-summary"),detail=$("#audio-diagnostics-toggle");
     const statusRow=$("#audio-status-row");
     $(".wave-detail-wrap").appendChild(statusRow);
-    dialog.querySelector(".settings-body").prepend(hud);
+    $("#model-settings-host").prepend(hud);
     const last=document.createElement("div");
     last.id="audio-last-notice";last.className="status";last.hidden=true;
     $("#runtime-hud-body").appendChild(last);
