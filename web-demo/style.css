@@ -1245,12 +1245,18 @@ body.model-lab[data-main-tab="model"] #runtime-hud.is-hidden{
 }
 
 
-/* A single dismissible floating notice: even long errors and expanded
-   diagnostics never reserve space in the normal player. Legacy HUD stays
-   unchanged for the inherited engineering interface. */
+/* Waveform-local, temporary overlay; full retained diagnostic in settings. */
 body.model-lab:not([data-legacy-tools="1"]) .audio-status-row{
-  display:flex;align-items:center;justify-content:space-between;
-  gap:6px;min-width:0;margin:0;font-size:11px;color:#a9c8c9;
+  position:absolute;right:5px;bottom:34px;z-index:9;
+  display:flex;align-items:center;gap:5px;
+  max-width:min(78%,340px);min-width:0;margin:0;
+  font-size:10px;color:#a9c8c9;pointer-events:none;
+}
+body.model-lab:not([data-legacy-tools="1"]) .audio-status-row[data-visible="true"]{
+  padding:4px 6px;border:1px solid #37605b;border-radius:6px;background:#071820ee;
+}
+body.model-lab:not([data-legacy-tools="1"]) .audio-status-row[data-visible="false"]{
+  height:0;width:0;overflow:hidden;
 }
 .player-processing-status{
   box-sizing:border-box;width:100%;min-height:2.6em;max-height:2.6em;
@@ -1259,42 +1265,39 @@ body.model-lab:not([data-legacy-tools="1"]) .audio-status-row{
 }
 body.model-lab:not([data-legacy-tools="1"]) #audio-state-summary{
   flex:1;min-width:0;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
 body.model-lab:not([data-legacy-tools="1"]) #audio-state-summary[data-kind="warning"]{color:#ffd39a}
 body.model-lab:not([data-legacy-tools="1"]) #audio-state-summary[data-kind="error"]{color:#f6a5a2}
-body.model-lab:not([data-legacy-tools="1"]) #audio-diagnostics-toggle,
-body.model-lab:not([data-legacy-tools="1"]) #runtime-hud-hide{
-  flex-shrink:0;min-height:32px;padding:4px 8px;
-  font-size:11px;background:transparent;border:1px solid #31545b;
+body.model-lab:not([data-legacy-tools="1"]) #audio-diagnostics-toggle{
+  flex-shrink:0;min-height:26px;padding:3px 5px;pointer-events:auto;
+  font-size:10px;background:transparent;border:1px solid #31545b;
 }
 body.model-lab:not([data-legacy-tools="1"]) #runtime-hud{
   display:none!important;
-  position:fixed!important;inset:auto!important;
-  right:max(8px,env(safe-area-inset-right,0px))!important;
-  bottom:calc(8px + env(safe-area-inset-bottom,0px))!important;
-  width:min(370px,calc(100vw - 16px))!important;max-width:none!important;
-  margin:0!important;max-height:min(45dvh,250px)!important;
-  z-index:85!important;box-shadow:0 5px 20px #0008!important;
-  transform:none!important;pointer-events:auto;overflow:auto!important;
+  position:static!important;inset:auto!important;transform:none!important;
+  width:100%!important;max-width:none!important;margin:0 0 5px!important;
+  max-height:none!important;box-shadow:none!important;overflow:visible!important;
+  z-index:auto!important;pointer-events:auto;
 }
-body.model-lab:not([data-legacy-tools="1"]) #runtime-hud[data-notice="true"]{
+body.model-lab:not([data-legacy-tools="1"]) #settings-dialog #runtime-hud[data-has-notice="true"]{
   display:flex!important;
 }
 body.model-lab:not([data-legacy-tools="1"]) #runtime-hud .runtime-hud-head,
-body.model-lab:not([data-legacy-tools="1"]) #runtime-hud-restore,
-body.model-lab:not([data-legacy-tools="1"]) #runtime-hud-body{
+body.model-lab:not([data-legacy-tools="1"]) #runtime-hud-restore{
   display:none!important;
 }
-body.model-lab:not([data-legacy-tools="1"]) #runtime-hud.is-expanded #runtime-hud-body{
+body.model-lab:not([data-legacy-tools="1"]) #runtime-hud-body{
   display:grid!important;overflow:visible!important;max-height:none!important;
 }
+body.model-lab:not([data-legacy-tools="1"]) #runtime-hud [hidden]{display:none!important}
 body.model-lab:not([data-legacy-tools="1"]) #audio-lab .lab-bottom,
 body.model-lab:not([data-legacy-tools="1"]) #audio-lab .model-unobtrusive-note{
   display:none!important;
 }
 body.model-lab[data-legacy-tools="1"] .audio-status-row{display:none!important}
 @media(max-width:600px){
-  body.model-lab:not([data-legacy-tools="1"]) #audio-diagnostics-toggle{min-height:38px}
+  body.model-lab:not([data-legacy-tools="1"]) #audio-diagnostics-toggle{min-height:28px}
   body.model-lab:not([data-legacy-tools="1"]) .audio-status-row{gap:4px}
 }
 

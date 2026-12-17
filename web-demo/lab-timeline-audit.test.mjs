@@ -289,8 +289,10 @@ test('app model playback follows Worklet source frames and reports failures with
   assert.match(app,/scheduleModelSeek\(p,/);
   const recovery=app.match(/async function recoverPlaybackAfterFailure\(\{[\s\S]*?(?=\nasync function play\()/)?.[0];
   assert.ok(recovery,"shared playback failure recovery is present");
-  assert.match(recovery,/player\?\.playRequested&&!player\.paused/,
-    "only a failure during active playback resumes automatically");
+  assert.match(recovery,/player\.startingPlay===true&&\s*reason==="AudioWorklet command response timed out: play"/,
+    "only an outstanding initial play ACK timeout extends recovery to startup");
+  assert.match(recovery,/\(player\.playRequested\|\|startTimedOut\)&&!player\.paused/,
+    "active playback or current play timeout may recover, not a paused player");
   assert.match(recovery,/await stop\(\)/,"the failed renderer is stopped before restart");
   assert.match(recovery,/state\.seek=clamp\(frame,/,
     "recovery restores the failed source position");
