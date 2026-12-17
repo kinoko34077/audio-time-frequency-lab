@@ -93,13 +93,16 @@
   };
   new MutationObserver(updateBrief).observe($("#rt-indicator"),{childList:true,subtree:true,characterData:true});
   updateBrief();
-  // Audio Time shows one stable user-facing status alongside the actual
-  // transport controls. The original detailed telemetry DOM stays mounted,
-  // but is opened only when requested; this also works on app.mjs boot errors.
+  // The existing HUD is the sole floating notice/details surface. Never
+  // reparent it into the transport or allocate player space for errors.
   if(document.body.dataset.legacyTools!=="1"){
-    $("#shared-transport").appendChild(hud);
     const summary=$("#audio-state-summary"),detail=$("#audio-diagnostics-toggle");
     const statusRow=$("#audio-status-row");
+    hud.insertBefore(statusRow,$("#runtime-hud-body"));
+    detail.setAttribute("aria-controls","runtime-hud-body");
+    statusRow.appendChild(hide);
+    hide.setAttribute("aria-label","通知を閉じる");
+    let dismissed=null;
     const indicator=$("#rt-indicator"),status=$("#status"),modelStatus=$("#lab-status");
     const displayState=()=>{
       const error=status.dataset.kind==="error";
@@ -107,11 +110,14 @@
       const pending=modelStatus.textContent.includes("適用待ち");
       const actual=(indicator.textContent||"停止中").trim();
       const expanded=hud.classList.contains("is-expanded");
-      const visible=error||warning||pending||expanded;
-      const waitingForFile=$("#play-main")?.disabled===true&&!error;
+      const noticeKey=JSON.stringify([status.dataset.kind,status.textContent,pending]);
+      if(dismissed!==noticeKey)dismissed=null;
+      const visible=expanded||((error||warning||pending)&&dismissed!==noticeKey);
+      const waitingForFile=$("#play-main")?.disabled===true&&!error&&!warning&&!expanded;
       summary.hidden=waitingForFile;
       summary.classList.toggle("sr-only",!visible);
-      statusRow.dataset.visible=String(visible);
+      hud.dataset.notice=String(visible&&!waitingForFile);
+      statusRow.dataset.visible=String(visible&&!waitingForFile);
       detail.hidden=waitingForFile||(!(error||warning)&&!expanded);
       if(waitingForFile)return;
       // Requested/legacy diagnostic warnings may outlive Play/Pause/Stop.
@@ -120,7 +126,9 @@
       const transport=actual.split(" · ").find(part=>
         /再生中|一時停止中|停止中/.test(part))||actual.split(" · ")[0]||"停止中";
       summary.dataset.kind=error?"error":pending||warning?"warning":"info";
-      if(error){
+      if(expanded){
+        summary.textContent="音声・処理状態";
+      }else if(error){
         summary.textContent=status.textContent||"音声の処理状態を確認してください。";
       }else if(pending){
         summary.textContent=transport+" · モデル設定は適用待ち（指定値を保持）";
@@ -153,6 +161,17 @@
       detail.textContent=open?"閉じる":"詳細";
       displayState();
     });
+    hide.addEventListener("click",()=>{
+      dismissed=JSON.stringify([status.dataset.kind,status.textContent,
+        modelStatus.textContent.includes("適用待ち")]);
+      hud.classList.remove("is-expanded");
+      detail.setAttribute("aria-expanded","false");
+      detail.textContent="詳細";
+      displayState();
+    });
+    hud.addEventListener("keydown",event=>{
+      if(event.key==="Escape"){hide.click();event.preventDefault();}
+    });
     displayState();
   }
   collapse.addEventListener("click",()=>{
@@ -161,7 +180,7 @@
     collapse.setAttribute("aria-expanded",String(!folded));
     collapse.setAttribute("aria-label",folded?"処理状態の詳細を開く":"処理状態の詳細を畳む");
   });
-  hide.addEventListener("click",()=>{
+  if(document.body.dataset.legacyTools==="1")hide.addEventListener("click",()=>{
     hud.classList.add("is-hidden");restore.hidden=false;updateBrief();
   });
   restore.addEventListener("click",()=>{

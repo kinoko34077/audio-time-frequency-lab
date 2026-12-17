@@ -525,12 +525,16 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     assert.ok(errorState.text.includes("音声処理起動失敗"));
     assert.equal(errorState.visible,true,
       "actionable failures remain visible");
-    assert.ok(await page.$eval(".audio-status-row",e=>e.getBoundingClientRect().height>0),
-      "the status row returns when an actionable failure needs it");
+    assert.ok(await page.$eval("#runtime-hud",e=>getComputedStyle(e).position==="fixed"&&
+      !e.closest("#shared-transport")),
+      "an actionable failure uses the single floating HUD");
     await page.waitForFunction(()=>document.querySelector("#runtime-hud")
       ?.classList.contains("is-expanded"),{timeout:3500});
     assert.equal(await page.$eval("#runtime-hud",e=>e.getClientRects().length>0),true,
       "actual DSP telemetry remains readable from an error state");
+    assert.equal(await page.$eval("#runtime-hud",e=>
+      e.innerText.split("検証用：音声処理起動失敗").length-1),1,
+      "expanded diagnostics display the error only once");
     await page.evaluate(()=>{
       const node=document.querySelector("#status");
       node.dataset.kind="info";node.textContent="検証用：状態復帰";
@@ -703,6 +707,11 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     assert.ok(firstViewportPitch.pitchBottom<=firstViewportPitch.viewportHeight,
       "pitch editing must be reachable before first vertical scroll at the screenshot-ratio viewport");
     await mobile.screenshot({path:path.join(captureDir,"03-player-aspect-ratio-0.5.png")});
+    const mobileNoticeGeometry=await mobile.evaluate(()=>{
+      const selectors=[".wave-detail-wrap","#main-player-panel .actions","#granular-optin-controls","#player-loop-controls"];
+      return selectors.map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height];});
+    });
     await mobile.evaluate(()=>{
       const status=document.querySelector("#status");
       window.__mobileStatusBefore={text:status.textContent,kind:status.dataset.kind};
@@ -727,15 +736,23 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     console.log("MOBILE_DIAGNOSTICS_LAYOUT "+JSON.stringify(mobileDiagnostics));
     assert.equal(mobileDiagnostics.diagnosticsVisible,true,
       "an actionable mobile error can open DSP details");
-    assert.ok(mobileDiagnostics.wave.bottom<=mobileDiagnostics.actions.top&&
-      mobileDiagnostics.actions.bottom<=mobileDiagnostics.status.top&&
-      mobileDiagnostics.status.bottom<=mobileDiagnostics.tuning.top&&
-      mobileDiagnostics.ab.bottom<=mobileDiagnostics.footer.bottom,
-      "expanded mobile diagnostics do not overlap the waveform, controls or footer: "+
-        JSON.stringify(mobileDiagnostics));
-    // Opening optional diagnostics may extend the page; the main player stays
-    // viewport-fitted and the expanded details remain ordered and scrollable.
+    const afterNotice=await mobile.evaluate(()=>{
+      const selectors=[".wave-detail-wrap","#main-player-panel .actions","#granular-optin-controls","#player-loop-controls"];
+      return selectors.map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height];});
+    });
+    assert.deepEqual(afterNotice,mobileNoticeGeometry,
+      "expanded floating diagnostics must not move or resize any player controls");
+    assert.equal(await mobile.$eval("#runtime-hud",el=>{
+      const r=el.getBoundingClientRect();
+      return getComputedStyle(el).position==="fixed"&&r.left>=0&&r.top>=0&&
+        r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&
+        el.innerText.split("検証用：モバイル診断表示").length===2;
+    }),true,"floating diagnostics fit and show the error once");
     await mobile.click("#audio-diagnostics-toggle");
+    await mobile.click("#runtime-hud-hide");
+    assert.equal(await mobile.$eval("#runtime-hud",el=>el.getClientRects().length),0,
+      "dismissed error does not obstruct the player");
     await mobile.evaluate(()=>{
       const status=document.querySelector("#status");
       status.dataset.kind=window.__mobileStatusBefore.kind;
