@@ -304,7 +304,7 @@ test('app model playback follows Worklet source frames and reports failures with
     "source-PCM failures use the shared recovery path");
   assert.match(recovery,/message\("処理に失敗しました。音源は保持されています: "\+reason,"error"\)/,
     "a non-playing failure is reported while keeping the source retryable");
-  assert.match(recovery,/message\("音声処理が再度失敗したため停止しました。音源と位置は保持されています。","error"\)/,
+  assert.match(recovery,/message\("音声処理が再度失敗したため停止しました。音源と位置は保持されています: "\+reason,"error"\)/,
     "a repeated runtime failure stops instead of retrying forever");
   assert.doesNotMatch(app,/if\(!state\.player\)await play\("dry",resume\)/);
   const stream=readFileSync(new URL('lab-stream.mjs',import.meta.url),'utf8');
