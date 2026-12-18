@@ -507,57 +507,32 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     await page.click("#settings-close");
     await page.waitForFunction(()=>!document.querySelector("#settings-dialog")?.open);
     await page.setViewport({width:1280,height:900,deviceScaleFactor:1});
-    // Error states must remain visible even if the full diagnostics are closed,
-    // including startup failures from the separately loaded entry controller.
-    const errorState=await page.evaluate(()=>new Promise(resolve=>{
-      const node=document.querySelector("#status"),detail=document.querySelector("#audio-diagnostics-toggle");
+    // Inject a real status update; retain it in settings even after recovery.
+    await page.evaluate(()=>{
+      const node=document.querySelector("#status");
       window.__u6StatusBefore={text:node.textContent,kind:node.dataset.kind};
-      const visibleError=new MutationObserver(()=>{
-        if(detail.hidden)return;
-        visibleError.disconnect();
-        resolve({text:document.querySelector("#audio-state-summary").textContent,
-          visible:document.querySelector("#audio-state-summary").getClientRects().length>0});
-        detail.click();
-      });
-      visibleError.observe(detail,{attributes:true,attributeFilter:["hidden"]});
       node.dataset.kind="error";node.textContent="検証用：音声処理起動失敗";
-    }));
-    assert.ok(errorState.text.includes("音声処理起動失敗"));
-    assert.equal(errorState.visible,true,
-      "actionable failures remain visible");
-    assert.ok(await page.$eval(".audio-status-row",e=>e.getBoundingClientRect().height>0),
-      "the status row returns when an actionable failure needs it");
-    await page.waitForFunction(()=>document.querySelector("#runtime-hud")
-      ?.classList.contains("is-expanded"),{timeout:3500});
-    assert.equal(await page.$eval("#runtime-hud",e=>e.getClientRects().length>0),true,
-      "actual DSP telemetry remains readable from an error state");
+    });
+    await page.waitForFunction(()=>!document.querySelector("#audio-diagnostics-toggle").hidden);
+    assert.equal(await page.$eval(".audio-status-row",el=>
+      el.parentElement.matches(".wave-detail-wrap")&&getComputedStyle(el).position==="absolute"),true);
+    await page.click("#audio-diagnostics-toggle");
+    await page.waitForFunction(()=>document.querySelector("#settings-dialog").open);
+    assert.equal(await page.$eval("#runtime-hud",el=>
+      Boolean(el.closest("#settings-dialog"))&&
+      el.innerText.split("検証用：音声処理起動失敗").length===2),true);
     await page.evaluate(()=>{
       const node=document.querySelector("#status");
       node.dataset.kind="info";node.textContent="検証用：状態復帰";
     });
-    await page.waitForFunction(()=>document.querySelector("#audio-state-summary")
-      ?.dataset.kind==="info",{timeout:3500});
-    const recoveredDiagnostics=await page.evaluate(()=>({
-      detailHidden:document.querySelector("#audio-diagnostics-toggle").hidden,
-      playDisabled:document.querySelector("#play-main").disabled,
-      hudExpanded:document.querySelector("#runtime-hud").classList.contains("is-expanded"),
-      summaryHidden:document.querySelector("#audio-state-summary").hidden,
-      summaryKind:document.querySelector("#audio-state-summary").dataset.kind,
-      statusKind:document.querySelector("#status").dataset.kind,
-      fileMeta:document.querySelector("#file-meta").textContent
-    }));
-    assert.equal(recoveredDiagnostics.detailHidden,false,
-      "an expanded diagnostics panel keeps its close control when an error clears: "+
-      JSON.stringify(recoveredDiagnostics));
-    await page.evaluate(()=>document.querySelector("#audio-diagnostics-toggle").click());
-    assert.equal(await page.$eval("#runtime-hud",e=>e.getClientRects().length),0);
+    await page.waitForFunction(()=>document.querySelector("#audio-state-summary").dataset.kind==="info");
+    assert.equal(await page.$eval("#audio-last-notice",el=>el.textContent),"検証用：音声処理起動失敗");
+    await page.click("#settings-close");
     await page.evaluate(()=>{
       const node=document.querySelector("#status");
       node.dataset.kind=window.__u6StatusBefore.kind;
       node.textContent=window.__u6StatusBefore.text;
     });
-    await page.waitForFunction(()=>!document.querySelector("#audio-state-summary")
-      ?.textContent.includes("検証用"),{timeout:3500});
     await page.screenshot({path:path.join(captureDir,"02-model-desktop.png")});
     // Puppeteer's setViewport({isMobile:true,hasTouch:true}) can reload a
     // desktop page. Open a fresh mobile page instead; load the WAV there.
@@ -703,6 +678,11 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     assert.ok(firstViewportPitch.pitchBottom<=firstViewportPitch.viewportHeight,
       "pitch editing must be reachable before first vertical scroll at the screenshot-ratio viewport");
     await mobile.screenshot({path:path.join(captureDir,"03-player-aspect-ratio-0.5.png")});
+    const mobileNoticeGeometry=await mobile.evaluate(()=>{
+      const selectors=[".wave-detail-wrap","#main-player-panel .actions","#granular-optin-controls","#player-loop-controls"];
+      return selectors.map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height];});
+    });
     await mobile.evaluate(()=>{
       const status=document.querySelector("#status");
       window.__mobileStatusBefore={text:status.textContent,kind:status.dataset.kind};
@@ -711,38 +691,42 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
     });
     await mobile.waitForFunction(()=>!document.querySelector("#audio-diagnostics-toggle")?.hidden,
       {timeout:3500});
-    await mobile.evaluate(()=>document.querySelector("#audio-diagnostics-toggle").click());
-    const mobileDiagnostics=await mobile.evaluate(()=>{
-      const box=selector=>{
-        const r=document.querySelector(selector).getBoundingClientRect();
-        return {top:r.top,bottom:r.bottom};
-      };
-      const studio=document.querySelector(".studio");
-      return {wave:box(".wave-detail-wrap"),actions:box("#main-player-panel .actions"),
-        status:box(".audio-status-row"),tuning:box("#granular-optin-controls"),
-        ab:box("#player-loop-controls"),footer:box("#main-player-panel"),
-        diagnosticsVisible:document.querySelector("#runtime-hud").getClientRects().length>0,
-        scrollHeight:studio.scrollHeight,clientHeight:studio.clientHeight};
+    const notice=await mobile.evaluate(()=>{
+      const el=document.querySelector(".audio-status-row");
+      const r=el.getBoundingClientRect(),w=el.parentElement.getBoundingClientRect();
+      return {contained:el.parentElement.matches(".wave-detail-wrap")&&
+        getComputedStyle(el).position==="absolute"&&r.left>=w.left&&r.right<=w.right+1&&
+        r.top>=w.top&&r.bottom<=w.bottom,
+        pointerEvents:getComputedStyle(el).pointerEvents,visible:el.dataset.visible};
     });
-    console.log("MOBILE_DIAGNOSTICS_LAYOUT "+JSON.stringify(mobileDiagnostics));
-    assert.equal(mobileDiagnostics.diagnosticsVisible,true,
-      "an actionable mobile error can open DSP details");
-    assert.ok(mobileDiagnostics.wave.bottom<=mobileDiagnostics.actions.top&&
-      mobileDiagnostics.actions.bottom<=mobileDiagnostics.status.top&&
-      mobileDiagnostics.status.bottom<=mobileDiagnostics.tuning.top&&
-      mobileDiagnostics.ab.bottom<=mobileDiagnostics.footer.bottom,
-      "expanded mobile diagnostics do not overlap the waveform, controls or footer: "+
-        JSON.stringify(mobileDiagnostics));
-    // Opening optional diagnostics may extend the page; the main player stays
-    // viewport-fitted and the expanded details remain ordered and scrollable.
-    await mobile.click("#audio-diagnostics-toggle");
+    assert.deepEqual(notice,{contained:true,pointerEvents:"none",visible:"true"});
+    const afterNotice=await mobile.evaluate(()=>{
+      const selectors=[".wave-detail-wrap","#main-player-panel .actions","#granular-optin-controls","#player-loop-controls"];
+      return selectors.map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height];});
+    });
+    assert.deepEqual(afterNotice,mobileNoticeGeometry,"notice does not move player controls");
+    // Telemetry mutations must not keep the notification alive.
+    await mobile.evaluate(()=>{
+      window.__noticeTelemetry=setInterval(()=>{
+        document.querySelector("#rt-indicator").textContent="停止中 · "+performance.now();
+      },100);
+    });
+    await mobile.waitForFunction(()=>document.querySelector(".audio-status-row").dataset.visible==="false",
+      {timeout:7000});
+    await mobile.evaluate(()=>clearInterval(window.__noticeTelemetry));
+    assert.equal(await mobile.$eval("#audio-diagnostics-toggle",el=>el.hidden),true);
+    await mobile.click("#settings-open");
+    await mobile.waitForFunction(()=>document.querySelector("#settings-dialog").open);
+    assert.equal(await mobile.$eval("#runtime-hud",el=>
+      el.getClientRects().length>0&&el.innerText.split("検証用：モバイル診断表示").length===2),true,
+      "expired error remains once in settings");
+    await mobile.click("#settings-close");
     await mobile.evaluate(()=>{
       const status=document.querySelector("#status");
       status.dataset.kind=window.__mobileStatusBefore.kind;
       status.textContent=window.__mobileStatusBefore.text;
     });
-    await mobile.waitForFunction(()=>document.querySelector("#audio-diagnostics-toggle")?.hidden,
-      {timeout:3500});
     await mobile.setViewport({width:390,height:980,deviceScaleFactor:2,isMobile:true,hasTouch:true});
     await mobile.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>
       requestAnimationFrame(resolve))));
@@ -814,7 +798,8 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
       landscape:landscape.footer.height,returned:returned.footer.height,sourceReachable:reachable}));
     await mobile.click("#settings-open");
     await mobile.waitForFunction(()=>document.querySelector("#settings-dialog")?.open);
-    assert.equal(await mobile.$eval("#runtime-hud",e=>e.getClientRects().length),0);
+    assert.equal(await mobile.$eval("#runtime-hud",e=>Boolean(e.closest("#settings-dialog"))),true,
+      "mobile diagnostics belong to settings and do not duplicate the player");
     assert.equal(await mobile.$eval(".model-legacy-fold",el=>el.getClientRects().length),0);
     assert.equal(await mobile.$eval("#main-player-panel",el=>el.getClientRects().length>0),true);
     assert.equal(await mobile.$eval("#settings-dialog #audio-lab",el=>el.getClientRects().length>0),true);

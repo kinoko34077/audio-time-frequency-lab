@@ -1940,19 +1940,23 @@ async function stop(){
 async function recoverPlaybackAfterFailure({player,mode,frame,reason,restart}){
   if(!player||player.failureRecoveryStarted)return false;
   player.failureRecoveryStarted=true;
-  const wasPlaying=Boolean(player?.playRequested&&!player.paused);
+  // A play ACK timeout can occur before playRequested is set. The user's
+  // still-current explicit play intent permits the same bounded recovery,
+  // but a crash during preparation does not imply playback ever started.
+  const startTimedOut=player.startingPlay===true&&
+    reason==="AudioWorklet command response timed out: play";
+  const wasPlaying=Boolean((player.playRequested||startTimedOut)&&!player.paused);
   const source=state.source;
   if(!wasPlaying){
     const epochBeforeStop=state.transportEpoch;
     await stop();
-    if(state.source===source&&!state.player&&
-       state.transportEpoch===epochBeforeStop+1){
-      controls.main.disabled=!hasAudioSource();
-      controls.dry.disabled=!hasAudioSource();
-      controls.wet.disabled=!hasAudioSource();
-    }
+    if(state.source!==source||state.player||
+       state.transportEpoch!==epochBeforeStop+1)return false;
+    controls.main.disabled=!hasAudioSource();
+    controls.dry.disabled=!hasAudioSource();
+    controls.wet.disabled=!hasAudioSource();
     setPlayerProcessingStatus("failed",{transport:"stopped",model:lab.mode});
-    setPlayerProcessingDetail("処理失敗: "+reason);
+    setPlayerProcessingDetail("");
     indicator("処理失敗 · 再生停止");
     message("処理に失敗しました。音源は保持されています: "+reason,"error");
     return false;
@@ -1967,8 +1971,12 @@ async function recoverPlaybackAfterFailure({player,mode,frame,reason,restart}){
      recoveryEpoch!==epochBeforeStop+1)return false;
   if(repeated){
     setPlayerProcessingStatus("failed",{transport:"stopped",model:lab.mode});
-    setPlayerProcessingDetail("自動復旧後に再度失敗: "+reason);
-    message("音声処理が再度失敗したため停止しました。音源と位置は保持されています。","error");
+    setPlayerProcessingDetail("");
+    controls.main.disabled=!hasAudioSource();
+    controls.dry.disabled=!hasAudioSource();
+    controls.wet.disabled=!hasAudioSource();
+    indicator("処理失敗 · 再生停止");
+    message("音声処理が再度失敗したため停止しました。音源と位置は保持されています: "+reason,"error");
     return false;
   }
   state.seek=clamp(frame,0,Math.max(0,duration()-1/state.decoded.sampleRate));
@@ -1989,7 +1997,8 @@ async function recoverPlaybackAfterFailure({player,mode,frame,reason,restart}){
     }
   }catch{}
   setPlayerProcessingStatus("failed",{transport:"stopped",model:lab.mode});
-  setPlayerProcessingDetail("処理の復旧に失敗: "+reason);
+  setPlayerProcessingDetail("");
+  indicator("処理失敗 · 再生停止");
   message("処理を復旧できませんでした。音源と再生位置は保持されています: "+reason,"error");
   return false;
 }
@@ -2254,8 +2263,10 @@ async function play(mode="wet",offset=null){
         if(launchEpoch!==state.transportEpoch||state.player!==player)return;
         initializedAt=latestAt;
       }
+      player.startingPlay=true;
       await bridge.play();
       if(launchEpoch!==state.transportEpoch||state.player!==player)return;
+      player.startingPlay=false;
       player.initializing=false;
       player.playRequested=true;
       if(granularActive){
@@ -2295,7 +2306,7 @@ async function play(mode="wet",offset=null){
       }
       if(granularActive){
         setPlayerProcessingStatus("failed",{transport:"stopped",model:activeSynthMode});
-        setPlayerProcessingDetail("PCM再生開始失敗: "+err.message);
+        setPlayerProcessingDetail("");
       }
       message("PCM実験経路の起動失敗（原音再生に自動置換しません）: "+err.message,"error");
     }finally{
