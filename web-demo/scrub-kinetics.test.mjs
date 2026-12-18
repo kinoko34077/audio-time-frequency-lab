@@ -31,3 +31,28 @@ test("inertia baseline and maximum extend signed throw even when speed saturates
   assert.equal(returnToPlaySpeed(-8,1,4000,scrubReturnDuration(-8,3)),1);
   assert.throws(()=>scrubReturnDuration(NaN,1),RangeError);
 });
+
+import {mountOverviewScrub} from "./overview-scrub.mjs";
+
+test("shared overview: tap, signed drag, stationary hold, cancel and old material fencing",async()=>{
+  const canvas=new EventTarget(),calls=[];
+  canvas.getBoundingClientRect=()=>({left:0,width:100});
+  canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
+  let key={},clock=0;
+  const controller=mountOverviewScrub({canvas,getMaterial:()=>({key,frames:1000,sampleRate:1000}),now:()=>clock,
+    onStart:p=>calls.push(["start",p.frame]),onMotion:(...p)=>calls.push(p),onTap:p=>calls.push(["tap",p.frame])});
+  const send=(type,x,id=1)=>{const e=new Event(type,{cancelable:true});Object.assign(e,{pointerId:id,pointerType:"mouse",button:0,clientX:x});canvas.dispatchEvent(e);};
+  try{
+    send("pointermove",30);send("pointerdown",20);send("pointermove",22);send("pointerup",22);
+    assert.deepEqual(calls,[["tap",220]]);
+    calls.length=0;send("pointerdown",20);clock=100;send("pointermove",40);clock=200;send("pointermove",30);
+    assert.deepEqual(calls,[["start",400],[2,"move",400],[-1,"move",300]]);
+    await new Promise(r=>setTimeout(r,110));
+    assert.deepEqual(calls.at(-1),[0,"hold",300]);
+    send("pointerup",30);assert.deepEqual(calls.at(-1),[0,"release",300]);assert.equal(controller.active,false);
+    send("pointerdown",30);clock=300;send("pointermove",40);key={};send("pointermove",50);
+    assert.deepEqual(calls.at(-1),[0,"cancel",400]);assert.equal(controller.active,false);
+    send("pointerdown",20);controller.cancel(false);const n=calls.length;
+    send("pointermove",60);send("pointerup",60);assert.equal(calls.length,n);
+  }finally{controller.dispose();}
+});
