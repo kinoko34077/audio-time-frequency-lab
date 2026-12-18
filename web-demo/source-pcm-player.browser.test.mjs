@@ -234,8 +234,39 @@ test("live Audio Lab routes the selected Rust model through the shared PCM node"
     await page.waitForFunction(()=>!document.querySelector("#rt-telemetry")
       ?.dataset.pcmTransport,{timeout:10000});
 
+    // Blackhole just the first play command in the real app. The user has
+    // requested playback even though its initial ACK never arrived.
+    await page.evaluate(()=>{
+      window.__playTimeoutDrops=0;window.__playTimeoutNodes=0;
+      window.AudioWorkletNode=function(ctx,name,options){
+        const node=new window.__nativeAudioWorkletNode(ctx,name,options);
+        if(name==="audio-lab-source-pcm"){
+          window.__playTimeoutNodes++;
+          const post=node.port.postMessage.bind(node.port);
+          node.port.postMessage=(...args)=>{
+            if(args[0]?.type==="command"&&args[0]?.op==="play"&&window.__playTimeoutDrops===0){
+              window.__playTimeoutDrops++;return;
+            }
+            return post(...args);
+          };
+        }
+        return node;
+      };
+    });
+    await page.click("#play-dry");
+    await page.waitForFunction(()=>window.__playTimeoutDrops===1&&
+      window.__playTimeoutNodes===2&&
+      document.querySelector("#rt-telemetry")?.dataset.pcmTransport==="raw-experimental"&&
+      document.querySelector("#rt-indicator")?.textContent.includes("自動復旧"),
+      {timeout:18000});
+    assert.match(await page.$eval("#file-meta",el=>el.textContent),/pcm-optin.wav/);
+    assert.equal(await page.$eval("#play-dry",el=>el.disabled),false);
+    await page.click("#stop");
+    await page.waitForFunction(()=>!document.querySelector("#rt-telemetry")
+      ?.dataset.pcmTransport,{timeout:10000});
+
     // A different failure boundary: crash *during* the initial play ACK
-    // while both buttons are disabled. The same loaded file must recover.
+    // while both buttons are disabled. The same loaded file must be retained.
     await page.evaluate(()=>{
       window.__startupFaultFired=false;
       window.__startupStateHistory=[];

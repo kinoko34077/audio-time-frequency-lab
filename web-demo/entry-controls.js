@@ -93,53 +93,72 @@
   };
   new MutationObserver(updateBrief).observe($("#rt-indicator"),{childList:true,subtree:true,characterData:true});
   updateBrief();
-  // Audio Time shows one stable user-facing status alongside the actual
-  // transport controls. The original detailed telemetry DOM stays mounted,
-  // but is opened only when requested; this also works on app.mjs boot errors.
+  // A short waveform-local notice and one retained settings record.
+  // No timer is renewed by progress/telemetry or ordinary redraws.
   if(document.body.dataset.legacyTools!=="1"){
-    $("#shared-transport").appendChild(hud);
     const summary=$("#audio-state-summary"),detail=$("#audio-diagnostics-toggle");
     const statusRow=$("#audio-status-row");
+    $(".wave-detail-wrap").appendChild(statusRow);
+    $("#model-settings-host").prepend(hud);
+    const last=document.createElement("div");
+    last.id="audio-last-notice";last.className="status";last.hidden=true;
+    $("#runtime-hud-body").appendChild(last);
+    const title=document.createElement("strong");
+    title.textContent="音声・処理状態";
+    hud.prepend(title);
+    detail.setAttribute("aria-controls","settings-dialog");
+    detail.removeAttribute("aria-expanded");
+    detail.textContent="詳細";
     const indicator=$("#rt-indicator"),status=$("#status"),modelStatus=$("#lab-status");
+    let noticeKey=null,visible=false,timer=null;
+    const setVisible=value=>{
+      visible=value;
+      statusRow.dataset.visible=String(value);
+      summary.classList.toggle("sr-only",!value);
+      detail.hidden=!value;
+    };
+    const dismiss=()=>{
+      clearTimeout(timer);timer=null;setVisible(false);
+    };
     const displayState=()=>{
-      const error=status.dataset.kind==="error";
-      const warning=status.dataset.kind==="warning";
+      const kind=status.dataset.kind;
+      const error=kind==="error",warning=kind==="warning";
       const pending=modelStatus.textContent.includes("適用待ち");
       const actual=(indicator.textContent||"停止中").trim();
-      const expanded=hud.classList.contains("is-expanded");
-      const visible=error||warning||pending||expanded;
-      const waitingForFile=$("#play-main")?.disabled===true&&!error;
-      summary.hidden=waitingForFile;
-      summary.classList.toggle("sr-only",!visible);
-      statusRow.dataset.visible=String(visible);
-      detail.hidden=waitingForFile||(!(error||warning)&&!expanded);
-      if(waitingForFile)return;
-      // Requested/legacy diagnostic warnings may outlive Play/Pause/Stop.
-      // Render the REAL transport state first, not a stale "playing" verb
-      // copied from a previous warning. Keep the warning itself discoverable.
       const transport=actual.split(" · ").find(part=>
         /再生中|一時停止中|停止中/.test(part))||actual.split(" · ")[0]||"停止中";
-      summary.dataset.kind=error?"error":pending||warning?"warning":"info";
-      if(error){
-        summary.textContent=status.textContent||"音声の処理状態を確認してください。";
-      }else if(pending){
-        summary.textContent=transport+" · モデル設定は適用待ち（指定値を保持）";
-      }else if(warning){
-        const note=(status.textContent||"").trim()
-          .replace(/^(?:再生中|原音再生中|モデル再生中)[。:：・\s]+/,"").trim();
-        summary.textContent=transport+" · "+(note||"処理上の注意があります。");
-      }else{
-        // A stopped transport can still be ready to play. File readiness
-        // belongs in the visible status, not only the hidden diagnostic DOM.
-        if(actual.startsWith("停止中")&&status.textContent.includes("読み込み完了")){
-          summary.textContent="読み込み完了。再生できます。";
-        }else if(actual.startsWith("停止中")&&status.textContent.includes("音声ファイルを選択")){
-          summary.textContent="音声ファイルを選択してください。";
-        }else{
-          const short=actual.split(" · ").slice(0,2).join(" · ");
-          summary.textContent=short.length>85?short.slice(0,84)+"…":short;
+      const raw=(status.textContent||"").trim();
+      const key=error||warning?JSON.stringify([kind,raw]):pending?"pending":null;
+      if(key!==noticeKey){
+        noticeKey=key;
+        clearTimeout(timer);timer=null;
+        if(error||warning){
+          last.textContent=raw||"音声の処理状態を確認してください。";
+          last.dataset.kind=kind;last.hidden=false;
+          hud.dataset.hasNotice="true";
         }
+        setVisible(key!==null&&!dialog.open);
+        if(visible)timer=setTimeout(dismiss,5000);
       }
+      // Keep the last abnormal message even when playback recovers.
+      // Current and retained message must never be shown twice in settings.
+      status.hidden=!last.hidden&&raw===last.textContent.trim();
+      summary.dataset.kind=error?"error":pending||warning?"warning":"info";
+      let text;
+      if(error)text=raw||"音声の処理状態を確認してください。";
+      else if(pending)text=transport+" · モデル設定は適用待ち（指定値を保持）";
+      else if(warning){
+        const note=raw.replace(/^(?:再生中|原音再生中|モデル再生中)[。:：・\s]+/,"").trim();
+        text=transport+" · "+(note||"処理上の注意があります。");
+      }else if(actual.startsWith("停止中")&&raw.includes("読み込み完了")){
+        text="読み込み完了。再生できます。";
+      }else if(actual.startsWith("停止中")&&raw.includes("音声ファイルを選択")){
+        text="音声ファイルを選択してください。";
+      }else{
+        const short=actual.split(" · ").slice(0,2).join(" · ");
+        text=short.length>85?short.slice(0,84)+"…":short;
+      }
+      if(summary.textContent!==text)summary.textContent=text;
     };
     const monitor=new MutationObserver(displayState);
     monitor.observe(indicator,{childList:true,subtree:true,characterData:true});
@@ -148,11 +167,11 @@
       attributes:true,attributeFilter:["data-kind"]});
     monitor.observe($("#play-main"),{attributes:true,attributeFilter:["disabled"]});
     detail.addEventListener("click",()=>{
-      const open=hud.classList.toggle("is-expanded");
-      detail.setAttribute("aria-expanded",String(open));
-      detail.textContent=open?"閉じる":"詳細";
-      displayState();
+      dismiss();show();
+      hud.scrollIntoView({block:"nearest"});
     });
+    new MutationObserver(()=>{if(dialog.open)dismiss();}).observe(dialog,
+      {attributes:true,attributeFilter:["open"]});
     displayState();
   }
   collapse.addEventListener("click",()=>{
@@ -161,7 +180,7 @@
     collapse.setAttribute("aria-expanded",String(!folded));
     collapse.setAttribute("aria-label",folded?"処理状態の詳細を開く":"処理状態の詳細を畳む");
   });
-  hide.addEventListener("click",()=>{
+  if(document.body.dataset.legacyTools==="1")hide.addEventListener("click",()=>{
     hud.classList.add("is-hidden");restore.hidden=false;updateBrief();
   });
   restore.addEventListener("click",()=>{
