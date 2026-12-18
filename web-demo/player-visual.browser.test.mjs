@@ -798,7 +798,8 @@ test("R4 usability visual captures: desktop and mobile player and folded researc
       landscape:landscape.footer.height,returned:returned.footer.height,sourceReachable:reachable}));
     await mobile.click("#settings-open");
     await mobile.waitForFunction(()=>document.querySelector("#settings-dialog")?.open);
-    assert.equal(await mobile.$eval("#runtime-hud",e=>e.getClientRects().length),0);
+    assert.equal(await mobile.$eval("#runtime-hud",e=>Boolean(e.closest("#settings-dialog"))),true,
+      "mobile diagnostics belong to settings and do not duplicate the player");
     assert.equal(await mobile.$eval(".model-legacy-fold",el=>el.getClientRects().length),0);
     assert.equal(await mobile.$eval("#main-player-panel",el=>el.getClientRects().length>0),true);
     assert.equal(await mobile.$eval("#settings-dialog #audio-lab",el=>el.getClientRects().length>0),true);
